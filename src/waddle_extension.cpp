@@ -5,6 +5,7 @@
 #include "duckdb/common/exception.hpp"
 #include "duckdb/function/scalar_function.hpp"
 #include <duckdb/parser/parsed_data/create_scalar_function_info.hpp>
+#include "read_exif.hpp"
 
 // OpenSSL linked through vcpkg
 #include <openssl/opensslv.h>
@@ -32,6 +33,9 @@ static void LoadInternal(ExtensionLoader &loader) {
 	    ScalarFunction("waddle", {LogicalType::VARCHAR}, LogicalType::VARCHAR, WaddleScalarFun);
 
 	loader.RegisterFunction(waddle_scalar_function);
+
+	// Register the read_exif table function
+	loader.RegisterFunction(GetReadExifFunction());
 
 	// Register another scalar function
 	auto waddle_openssl_version_scalar_function = ScalarFunction("waddle_openssl_version", {LogicalType::VARCHAR},

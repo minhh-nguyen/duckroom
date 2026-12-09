@@ -1,0 +1,11 @@
+# name: test/sql/query.test
+# description: test query an image
+# group: [sql]
+
+require waddle
+
+query I
+SELECT filename FROM read_exif('test/data/*.jpg') ORDER BY filename;
+----
+test/data/a.jpg
+test/data/b.jpg
