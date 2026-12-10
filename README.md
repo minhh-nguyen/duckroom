@@ -161,15 +161,9 @@ SELECT generator, count(*) AS n FROM read_exif('~/Downloads/**/*') WHERE has_c2p
 
 - **Formats:** JPEG and PNG are read. WebP, HEIC and others are not recognized yet
   (`format = NULL`, every metadata column `NULL`).
-- **PNG:** only the chunks before the image data (the first `IDAT` chunk) are read, so an `eXIf`
-  chunk written after the image is not seen. Compressed text chunks (`zTXt`, compressed `iTXt`)
-  are skipped, so XMP stored compressed is not read.
 - **Fields:** camera maker and model, time, image size, software and provenance labels only.
   There is no GPS, lens or exposure data yet. `taken_at` has no time zone, because most cameras
   do not record one.
-- **Reads only the start of each file:** the first 64 KB, and more only when a metadata segment
-  (JPEG) or chunk (PNG) continues past it (large C2PA manifests often do), up to 4 MB. Metadata
-  stored after the start of the image data is not seen.
 - Files are read one after another on a single thread, and the metadata is parsed even when a
   query selects only `filename` or `size`.
 
