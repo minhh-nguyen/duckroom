@@ -126,14 +126,16 @@ SELECT generator, count(*) AS n FROM read_exif('~/Downloads/**/*') WHERE has_c2p
 
 ## Limitations
 
-- **Formats:** JPEG and PNG are recognized. `device` is read only from JPEG files; PNG files almost
-  never carry EXIF, so their `device` is `NULL`. WebP, HEIC and others are not supported yet.
+- **Formats:** JPEG and PNG are recognized, but only JPEG metadata is read. PNG files get every
+  metadata column `NULL` (and `has_c2pa = NULL`), even when they carry EXIF, XMP or C2PA, which
+  many AI-generated PNGs do. WebP, HEIC and others are not recognized yet (`format = NULL`).
 - **Fields:** camera model, software and provenance labels only. There is no make, date, GPS, or
-  image size yet.
-- **Reads only the start of each file:** the first 64 KB, and more only when a metadata segment
-  continues past it (large C2PA manifests often do), up to 4 MB. Metadata stored after the image
-  data, such as EXIF in most PNG files, is not seen.
-- Files are read one after another on a single thread.
+  image dimensions yet.
+- **Reads only the start of each file:** the first 64 KB, and, for JPEG, more only when a metadata
+  segment continues past it (large C2PA manifests often do), up to 4 MB. Metadata stored after the
+  start of the image data is not seen.
+- Files are read one after another on a single thread, and the metadata is parsed even when a
+  query selects only `filename` or `size`.
 
 ## Building
 
