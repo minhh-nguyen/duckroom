@@ -423,7 +423,7 @@ bool ReadPngMetadata(const uint8_t *data, idx_t size, ImageMetadata &result) {
 		}
 
 		const uint8_t *chunk = data + content;
-		if (memcmp(type, "eXIf", 4) == 0˝) {
+		if (memcmp(type, "eXIf", 4) == 0) {
 			// A TIFF block, as after "Exif\0\0" in a JPEG; some writers keep that prefix
 			if (length >= 6 && memcmp(chunk, EXIF_ID, 6) == 0) {
 				ReadTiffTags(chunk + 6, length - 6, result);
