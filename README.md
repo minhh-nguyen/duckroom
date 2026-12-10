@@ -12,6 +12,8 @@ SELECT filename, source_type FROM read_exif('~/Downloads/**/*')
 WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 ```
 
+![read_exif in the DuckDB shell: camera, time and size of the test images, then the images that declare AI](docs/demo.gif)
+
 > [!NOTE]
 > This is an early, work-in-progress project. It reads JPEG and PNG files and extracts only a
 > few fields. See [Limitations](#limitations).
@@ -327,8 +329,8 @@ make test T=test/sql/read_exif_device.test
 | `read_exif_size.test`        | file size, and filtering on it                                                                               |
 | `read_exif_brand.test`       | the EXIF Make tag, and filtering by maker                                                                    |
 | `read_exif_device.test`      | camera model from JPEG and PNG EXIF, including EXIF past 64 KB; EXIF after PNG image data is not read        |
-| `read_exif_taken_at.test`    | capture time over change time, an unset camera clock gives `NULL`, comparing and grouping by time           |
-| `read_exif_dimensions.test`  | width and height from JPEG SOF and PNG IHDR, including a SOF segment that starts at exactly 64 KB           |
+| `read_exif_taken_at.test`    | capture time over change time, an unset camera clock gives `NULL`, comparing and grouping by time            |
+| `read_exif_dimensions.test`  | width and height from JPEG SOF and PNG IHDR, including a SOF segment that starts at exactly 64 KB            |
 | `read_exif_software.test`    | the EXIF Software tag in JPEG and PNG                                                                        |
 | `read_exif_c2pa.test`        | `has_c2pa` and `generator` for JPEG (APP11) and PNG (`caBX`), including a real Google AI image               |
 | `read_exif_source_type.test` | source type from C2PA and from XMP (JPEG and PNG), and finding AI images with `ILIKE`                        |
