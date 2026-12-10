@@ -15,7 +15,6 @@ struct ReadExifBindData : public TableFunctionData {
 
 // What changes while rows are produced: where we are in the file list.
 struct ReadExifGlobalState : public GlobalTableFunctionState {
-	// TODO: the index of the next file to output
 	idx_t next_file = 0;
 };
 
@@ -25,9 +24,18 @@ static unique_ptr<FunctionData> ReadExifBind(ClientContext &context, TableFuncti
 	auto &fs = FileSystem::GetFileSystem(context);
 	string pattern = input.inputs[0].ToString();
 	auto files = fs.GlobFiles(pattern, FileGlobOptions::DISALLOW_EMPTY);
-	string column_name = "filename";
-	names.emplace_back(column_name);
+	string file_column = "filename";
+	names.emplace_back(file_column);
+
+	string device_column = "device"; // the source of the image e.g., iphone11, computer, ...
+	names.emplace_back(device_column);
+
+	string file_size = "size";
+	names.emplace_back(file_size);
+
 	return_types.push_back(LogicalType::VARCHAR);
+	return_types.push_back(LogicalType::VARCHAR);
+	return_types.push_back(LogicalType::BIGINT);
 
 	auto result = make_uniq<ReadExifBindData>();
 	result->file_infos = std::move(files);
@@ -42,15 +50,30 @@ static unique_ptr<GlobalTableFunctionState> ReadExifInit(ClientContext &context,
 // Called again and again; each call fills `output` with the next rows (at most STANDARD_VECTOR_SIZE).
 // The query ends when a call outputs 0 rows.
 static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk &output) {
-	// TODO 5: get the bind data and the state (see duckdb/src/function/table/repeat.cpp:42-43)
 	auto &bind_data = data_p.bind_data->Cast<ReadExifBindData>();
 	auto &state = data_p.global_state->Cast<ReadExifGlobalState>();
-	// TODO 6: write the next filenames into output.data[0] and move the index forward
+
+	auto &fs = FileSystem::GetFileSystem(context);
+
 	idx_t count = 0;
-	auto &filename_column = output.data[0];
+	auto &filename_col = output.data[0];
+	auto &device_col = output.data[1];
+	auto &size_col = output.data[2];
 	while (state.next_file < bind_data.file_infos.size() && count < STANDARD_VECTOR_SIZE) {
 		auto &file = bind_data.file_infos[state.next_file];
-		filename_column.Append(Value(file.path));
+		filename_col.Append(Value(file.path));
+
+		// Open the file for reading
+		auto handle = fs.OpenFile(file, FileFlags::FILE_FLAGS_READ);
+		idx_t file_size = handle->GetFileSize();
+
+		idx_t bytes_to_read = MinValue<idx_t>(file_size, 65536);
+		vector<uint8_t> buffer(bytes_to_read);
+		handle->Read(buffer.data(), bytes_to_read, 0);
+
+		device_col.Append(Value()); // TODO: implement this
+		size_col.Append(Value::BIGINT(NumericCast<int64_t>(file_size)));
+
 		state.next_file++;
 		count++;
 	}
