@@ -2,7 +2,7 @@
 # description: read_exif exposes the EXIF Model tag as the device column
 # group: [sql]
 
-require waddle
+require duckroom
 
 # Each test image comes from a different device:
 #   a.jpg: Apple, iPhone 15

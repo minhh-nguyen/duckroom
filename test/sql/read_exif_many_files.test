@@ -2,7 +2,7 @@
 # description: read_exif returns every file exactly once when there are more files than fit in one chunk
 # group: [sql]
 
-require waddle
+require duckroom
 
 # One output chunk holds at most STANDARD_VECTOR_SIZE (2048) rows, so 3000 files need two calls
 # of the table function: 2048 rows, then 952 rows.

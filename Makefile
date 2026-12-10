@@ -1,7 +1,7 @@
 PROJ_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 
 # Configuration of extension
-EXT_NAME=waddle
+EXT_NAME=duckroom
 EXT_CONFIG=${PROJ_DIR}extension_config.cmake
 
 # Keep the test runner's temporary files ({TEST_DIR}) outside the repository.

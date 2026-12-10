@@ -2,7 +2,7 @@
 # description: read_exif exposes software, has_c2pa and source_type, and reads past 64 KB when metadata continues
 # group: [sql]
 
-require waddle
+require duckroom
 
 # The images in test/data/metadata/ (see SOURCES.md there):
 #   ai_xmp_attribute.jpg: XMP DigitalSourceType as an attribute, EXIF Software

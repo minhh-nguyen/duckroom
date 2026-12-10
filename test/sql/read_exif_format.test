@@ -2,7 +2,7 @@
 # description: read_exif detects the image format from the first bytes (magic bytes), not from the file name
 # group: [sql]
 
-require waddle
+require duckroom
 
 # The test images:
 #   a.jpg, b.jpg, c.jpg, no_exif.jpg: JPEG files (start with FF D8)

@@ -2,7 +2,7 @@
 # description: test query an image
 # group: [sql]
 
-require waddle
+require duckroom
 
 query I
 SELECT filename FROM read_exif('test/data/*.jpg') ORDER BY filename;

@@ -12,8 +12,7 @@ SELECT filename, source_type FROM read_exif('~/Downloads/**/*')
 WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 ```
 
-The repository is called `duckroom`; the extension itself is still named `waddle` (the name it got
-from the DuckDB extension template). Both names, and the function name `read_exif`, may change.
+The extension is named `duckroom`, like the repository. The function name `read_exif` may change.
 
 > [!NOTE]
 > This is an early, work-in-progress project. It reads JPEG and PNG files and extracts only a
@@ -141,14 +140,7 @@ The extension is built with DuckDB's extension template tooling.
    git submodule update --init --recursive
    ```
 
-2. The template's example function `waddle_openssl_version()` still links OpenSSL, which comes from
-   [vcpkg](https://vcpkg.io/en/getting-started). Point the build at your vcpkg installation:
-
-   ```sh
-   export VCPKG_TOOLCHAIN_PATH=<path-to-vcpkg>/scripts/buildsystems/vcpkg.cmake
-   ```
-
-3. Build (the first build compiles all of DuckDB and takes a while; `ninja` and `ccache` make later
+2. Build (the first build compiles all of DuckDB and takes a while; `ninja` and `ccache` make later
    builds fast):
 
    ```sh
@@ -161,7 +153,7 @@ This produces:
 | -------------------------------------------------------- | ---------------------- |
 | `build/release/duckdb`                                   | the DuckDB shell       |
 | `build/release/test/unittest`                            | the test runner        |
-| `build/release/extension/waddle/waddle.duckdb_extension` | the loadable extension |
+| `build/release/extension/duckroom/duckroom.duckdb_extension` | the loadable extension |
 
 ## Running
 
@@ -173,7 +165,7 @@ needs `-unsigned`:
 ```
 
 ```sql
-LOAD 'build/release/extension/waddle/waddle.duckdb_extension';
+LOAD 'build/release/extension/duckroom/duckroom.duckdb_extension';
 SELECT * FROM read_exif('test/data/*');
 ```
 
@@ -191,13 +183,13 @@ submodule, DuckDB v2.0.1), so use this shell rather than a separately installed 
    ```
 
    From any other folder, give `LOAD` the absolute path instead, for example
-   `LOAD '/Users/you/duckroom/build/release/extension/waddle/waddle.duckdb_extension';`.
+   `LOAD '/Users/you/duckroom/build/release/extension/duckroom/duckroom.duckdb_extension';`.
 
 2. Load the extension and point `read_exif` at your folder. `~` is your home folder and `**`
    searches every subfolder:
 
    ```sql
-   LOAD 'build/release/extension/waddle/waddle.duckdb_extension';
+   LOAD 'build/release/extension/duckroom/duckroom.duckdb_extension';
 
    SELECT filename, device, size
    FROM read_exif('~/Pictures/**/*')
@@ -236,7 +228,7 @@ submodule, DuckDB v2.0.1), so use this shell rather than a separately installed 
    To run one query without opening the shell:
 
    ```sh
-   ./build/release/duckdb -unsigned -c "LOAD 'build/release/extension/waddle/waddle.duckdb_extension'; SELECT device, count(*) FROM read_exif('~/Pictures/**/*') WHERE format = 'jpeg' GROUP BY device;"
+   ./build/release/duckdb -unsigned -c "LOAD 'build/release/extension/duckroom/duckroom.duckdb_extension'; SELECT device, count(*) FROM read_exif('~/Pictures/**/*') WHERE format = 'jpeg' GROUP BY device;"
    ```
 
 Things to know:
@@ -274,7 +266,6 @@ make test T=test/sql/read_exif_device.test
 | `read_exif_format.test`     | JPEG/PNG detection; a text file named `.jpg` gives `NULL` |
 | `read_exif_provenance.test` | software, C2PA and source type; metadata that starts past 64 KB |
 | `read_exif_many_files.test` | 3,000 files, more than one output batch of 2,048 rows     |
-| `waddle.test`               | the template's example functions                          |
 
 Temporary test files go to `/tmp/duckroom-unittest`; set `DUCKDB_TEST_TEMP_DIR_ROOT` to change that.
 
@@ -284,7 +275,7 @@ Temporary test files go to `/tmp/duckroom-unittest`; set `DUCKDB_TEST_TEMP_DIR_R
 | -------------------------- | -------------------------------------------------------------------------------------- |
 | `src/read_exif.cpp`        | the `read_exif` table function: globbing, reading files, output rows                   |
 | `src/exif_parser.cpp`      | format detection and the JPEG/EXIF parser; works on a byte buffer, no file or SQL code |
-| `src/waddle_extension.cpp` | extension entry point; registers the functions                                         |
+| `src/duckroom_extension.cpp` | extension entry point; registers the functions                                       |
 | `test/sql/`, `test/data/`  | SQL tests and test images                                                              |
 | `docs/`                    | the original DuckDB extension template documentation                                   |
 

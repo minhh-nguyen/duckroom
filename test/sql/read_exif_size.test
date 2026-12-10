@@ -2,7 +2,7 @@
 # description: read_exif exposes the file size in byte
 # group: [sql]
 
-require waddle
+require duckroom
 
 # Different file size of images
 #   a.jpg: 780 byte
