@@ -1,4 +1,5 @@
 #include "read_exif.hpp"
+#include "exif_parser.hpp"
 
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/file_system.hpp"
@@ -71,7 +72,13 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 		vector<uint8_t> buffer(bytes_to_read);
 		handle->Read(buffer.data(), bytes_to_read, 0);
 
-		device_col.Append(Value()); // TODO: implement this
+		// The device is NULL when the file is not a JPEG or has no EXIF Model tag
+		string model;
+		if (ReadExifModel(buffer.data(), buffer.size(), model)) {
+			device_col.Append(Value(model));
+		} else {
+			device_col.Append(Value());
+		}
 		size_col.Append(Value::BIGINT(NumericCast<int64_t>(file_size)));
 
 		state.next_file++;
