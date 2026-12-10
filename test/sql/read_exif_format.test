@@ -15,7 +15,7 @@ SELECT filename, format FROM read_exif('test/data/*') WHERE filename NOT LIKE 't
 ----
 test/data/a.jpg	jpeg
 test/data/b.jpg	jpeg
-test/data/c.jpg	jpeg´
+test/data/c.jpg	jpeg
 test/data/d.png	png
 test/data/e.jpeg	jpeg
 test/data/no_exif.jpg	jpeg
