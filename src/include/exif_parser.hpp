@@ -11,8 +11,15 @@ string DetectFormat(const uint8_t *data, idx_t size);
 
 // What one pass over the metadata of a JPEG or PNG file can tell. Text fields are empty when not found.
 struct ImageMetadata {
+	//! EXIF Make (0x010F): who made the camera, e.g. "Apple", "NIKON CORPORATION"
+	string make;
 	//! EXIF Model (0x0110): the camera model, e.g. "iPhone 11"
 	string model;
+	//! EXIF DateTimeOriginal (0x9003), else DateTime (0x0132), as written: "YYYY:MM:DD HH:MM:SS"
+	string taken_at;
+	//! Image size in pixels, from the JPEG SOF segment or the PNG IHDR chunk; 0 when not found
+	uint32_t width = 0;
+	uint32_t height = 0;
 	//! EXIF Software (0x0131): the program that wrote the file, e.g. "Adobe Photoshop 24.1"
 	string software;
 	//! true when the file carries a C2PA manifest store (Content Credentials): APP11 segments in a

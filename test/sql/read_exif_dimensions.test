@@ -1,0 +1,44 @@
+# name: test/sql/read_exif_dimensions.test
+# description: width and height in pixels, from the JPEG SOF segment or the PNG IHDR chunk
+# group: [sql]
+
+require duckroom
+
+# Every image file has a size; checked against macOS sips. In sof_after_64k.jpg the segments end
+# exactly at 64 KB, the first read, so its SOF segment is only found by reading on.
+query III
+SELECT filename, width, height FROM read_exif('test/data/**/*') WHERE format IS NOT NULL ORDER BY filename;
+----
+test/data/a.jpg	16	12
+test/data/b.jpg	12	16
+test/data/c.jpg	16	12
+test/data/d.png	16	8
+test/data/e.jpeg	864	1152
+test/data/metadata/ai_xmp_attribute.jpg	8	8
+test/data/metadata/ai_xmp_element.jpg	8	8
+test/data/metadata/c2pa_created.jpg	2048	1365
+test/data/metadata/c2pa_edited.jpg	1024	683
+test/data/metadata/dates_changed_only.jpg	8	8
+test/data/metadata/dates_no_clock.jpg	8	8
+test/data/metadata/dates_original.jpg	8	8
+test/data/metadata/late_exif.jpg	8	8
+test/data/metadata/png_c2pa.png	2	2
+test/data/metadata/png_exif.png	2	2
+test/data/metadata/png_exif_after_idat.png	2	2
+test/data/metadata/png_late_exif.png	2	2
+test/data/metadata/png_xmp.png	2	2
+test/data/metadata/sof_after_64k.jpg	8	8
+test/data/no_exif.jpg	1456	816
+
+# A file that is not an image has no size
+query II
+SELECT width, height FROM read_exif('test/data/metadata/SOURCES.md');
+----
+NULL	NULL
+
+# A typical filter: portrait images
+query I
+SELECT filename FROM read_exif('test/data/*') WHERE height > width ORDER BY filename;
+----
+test/data/b.jpg
+test/data/e.jpeg

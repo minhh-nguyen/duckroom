@@ -100,8 +100,47 @@ static void ReadAsciiEntry(const uint8_t *tiff, idx_t size, idx_t entry, bool li
 	SetText(text, length, out);
 }
 
-// Reads the Model (0x0110) and Software (0x0131) tags from a TIFF block (the EXIF data after
-// "Exif\0\0"). Every offset inside the block is counted from its first byte.
+// Reads the tags we use from one IFD (a table of tags) of a TIFF block. An IFD starts with the
+// number of entries (2 bytes), then 12 bytes per entry: tag (2), type (2), count (4), value or
+// offset of the value (4). IFD0 holds the camera tags and points to the Exif IFD (0x8769), which
+// holds the capture time.
+static void ReadIfd(const uint8_t *tiff, idx_t size, idx_t ifd, bool little_endian, bool is_exif_ifd,
+                    ImageMetadata &result, string &date_time) {
+	if (ifd > size || size - ifd < 2) {
+		return;
+	}
+	idx_t exif_ifd = 0;
+	idx_t entry_count = ReadU16(tiff, ifd, little_endian);
+	for (idx_t i = 0; i < entry_count; i++) {
+		idx_t entry = ifd + 2 + i * 12;
+		if (entry + 12 > size) {
+			break; // the IFD runs past the end of the data
+		}
+		uint16_t tag = ReadU16(tiff, entry, little_endian);
+		if (is_exif_ifd) {
+			if (tag == 0x9003) { // DateTimeOriginal: when the photo was taken
+				ReadAsciiEntry(tiff, size, entry, little_endian, result.taken_at);
+			}
+		} else if (tag == 0x010F) {
+			ReadAsciiEntry(tiff, size, entry, little_endian, result.make);
+		} else if (tag == 0x0110) {
+			ReadAsciiEntry(tiff, size, entry, little_endian, result.model);
+		} else if (tag == 0x0131) {
+			ReadAsciiEntry(tiff, size, entry, little_endian, result.software);
+		} else if (tag == 0x0132) { // DateTime: when the file was last changed
+			ReadAsciiEntry(tiff, size, entry, little_endian, date_time);
+		} else if (tag == 0x8769) {
+			exif_ifd = ReadU32(tiff, entry + 8, little_endian);
+		}
+	}
+	// Followed only from IFD0, so a damaged file cannot make us loop
+	if (exif_ifd != 0) {
+		ReadIfd(tiff, size, exif_ifd, little_endian, true, result, date_time);
+	}
+}
+
+// Reads the camera tags from a TIFF block (the EXIF data after "Exif\0\0"). Every offset inside
+// the block is counted from its first byte.
 static void ReadTiffTags(const uint8_t *tiff, idx_t size, ImageMetadata &result) {
 	// TIFF header: byte order (2) + the number 42 (2) + offset of IFD0 (4)
 	if (size < 8 || tiff[0] != tiff[1] || (tiff[0] != 'I' && tiff[0] != 'M')) {
@@ -111,24 +150,11 @@ static void ReadTiffTags(const uint8_t *tiff, idx_t size, ImageMetadata &result)
 	if (ReadU16(tiff, 2, little_endian) != 42) {
 		return;
 	}
-	// IFD0 starts with the number of entries (2 bytes), then 12 bytes per entry:
-	// tag (2), type (2), count (4), value or offset of the value (4)
-	idx_t ifd0 = ReadU32(tiff, 4, little_endian);
-	if (ifd0 > size || size - ifd0 < 2) {
-		return;
-	}
-	idx_t entry_count = ReadU16(tiff, ifd0, little_endian);
-	for (idx_t i = 0; i < entry_count; i++) {
-		idx_t entry = ifd0 + 2 + i * 12;
-		if (entry + 12 > size) {
-			return; // the IFD runs past the end of the data
-		}
-		uint16_t tag = ReadU16(tiff, entry, little_endian);
-		if (tag == 0x0110) {
-			ReadAsciiEntry(tiff, size, entry, little_endian, result.model);
-		} else if (tag == 0x0131) {
-			ReadAsciiEntry(tiff, size, entry, little_endian, result.software);
-		}
+	string date_time;
+	ReadIfd(tiff, size, ReadU32(tiff, 4, little_endian), little_endian, false, result, date_time);
+	// The capture time is what people search by; the change time is the best guess without it
+	if (result.taken_at.empty()) {
+		result.taken_at = date_time;
 	}
 }
 
@@ -262,6 +288,7 @@ bool ReadJpegMetadata(const uint8_t *data, idx_t size, ImageMetadata &result) {
 	static const char XMP_ID[] = "http://ns.adobe.com/xap/1.0/";
 	const idx_t xmp_id_length = sizeof(XMP_ID); // including the 0 byte that ends it
 	bool in_c2pa = false;                       // true after the first segment of a C2PA store
+	bool exif_read = false;                     // only the first EXIF segment counts
 	Found found;
 
 	// After FF D8 comes a list of segments: FF, marker (1 byte), length (2 bytes), content.
@@ -296,12 +323,18 @@ bool ReadJpegMetadata(const uint8_t *data, idx_t size, ImageMetadata &result) {
 
 		if (marker == 0xE1 && content_length >= 6 && memcmp(segment, EXIF_ID, 6) == 0) {
 			// APP1 with "Exif\0\0": a TIFF block with the camera tags
-			if (result.model.empty() && result.software.empty()) {
+			if (!exif_read) {
 				ReadTiffTags(segment + 6, content_length - 6, result);
+				exif_read = true;
 			}
 		} else if (marker == 0xE1 && content_length >= xmp_id_length && memcmp(segment, XMP_ID, xmp_id_length) == 0) {
 			// APP1 with the XMP namespace: an XML packet
 			FindXmpSourceType(segment + xmp_id_length, content_length - xmp_id_length, found.xmp_source_type);
+		} else if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC &&
+		           content_length >= 5) {
+			// SOF (Start Of Frame; C4, C8 and CC are other markers): precision (1), height (2), width (2)
+			result.height = ReadU16(segment, 1, false);
+			result.width = ReadU16(segment, 3, false);
 		} else if (marker == 0xEB && content_length >= 2 && segment[0] == 'J' && segment[1] == 'P') {
 			// APP11 with "JP": a piece of a JUMBF box, after "JP", box instance (2) and sequence
 			// number (4). C2PA stores its manifests this way, often over several segments.
@@ -319,6 +352,10 @@ bool ReadJpegMetadata(const uint8_t *data, idx_t size, ImageMetadata &result) {
 			break;
 		}
 		pos = segment_end;
+	}
+	// The data ended between two segments, before the image data: the next header is still unread
+	if (pos + 4 > size) {
+		result.bytes_needed = pos + 4;
 	}
 	return Finish(result, found);
 }
@@ -372,7 +409,11 @@ bool ReadPngMetadata(const uint8_t *data, idx_t size, ImageMetadata &result) {
 		}
 
 		const uint8_t *chunk = data + content;
-		if (memcmp(type, "eXIf", 4) == 0) {
+		if (memcmp(type, "IHDR", 4) == 0 && length >= 8) {
+			// The first chunk: width (4), height (4), then bit depth and other details
+			result.width = ReadU32(chunk, 0, false);
+			result.height = ReadU32(chunk, 4, false);
+		} else if (memcmp(type, "eXIf", 4) == 0) {
 			// A TIFF block, as after "Exif\0\0" in a JPEG; some writers keep that prefix
 			bool prefixed = length >= 6 && memcmp(chunk, EXIF_ID, 6) == 0;
 			ReadTiffTags(chunk + (prefixed ? 6 : 0), length - (prefixed ? 6 : 0), result);
@@ -384,6 +425,10 @@ bool ReadPngMetadata(const uint8_t *data, idx_t size, ImageMetadata &result) {
 			ReadC2pa(chunk, length, result, found);
 		}
 		pos = content + length + 4;
+	}
+	// The data ended between two chunks, before the image data: the next header is still unread
+	if (size - pos < 8) {
+		result.bytes_needed = pos + 8;
 	}
 	return Finish(result, found);
 }

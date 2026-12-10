@@ -1,0 +1,37 @@
+# name: test/sql/read_exif_taken_at.test
+# description: taken_at is the EXIF capture time (DateTimeOriginal), else the change time (DateTime), as a TIMESTAMP
+# group: [sql]
+
+require duckroom
+
+# Every test image with a valid time
+query II
+SELECT filename, taken_at FROM read_exif('test/data/**/*') WHERE taken_at IS NOT NULL ORDER BY filename;
+----
+test/data/a.jpg	2025-07-14 09:30:00
+test/data/b.jpg	2024-12-24 18:05:30
+test/data/c.jpg	2023-05-20 14:12:45
+test/data/metadata/dates_changed_only.jpg	2020-01-02 03:04:05
+test/data/metadata/dates_original.jpg	2019-08-09 10:11:12
+
+# dates_original.jpg also has DateTime 2021-03-04 05:06:07; the capture time (Exif IFD) wins
+# dates_changed_only.jpg has only DateTime in IFD0, which is used when there is no capture time
+# dates_no_clock.jpg has "0000:00:00 00:00:00", written by cameras whose clock is not set: not a time
+query II
+SELECT filename, taken_at FROM read_exif('test/data/metadata/dates_no_clock.jpg');
+----
+test/data/metadata/dates_no_clock.jpg	NULL
+
+# The column is a TIMESTAMP, so it compares and groups as one
+query I
+SELECT filename FROM read_exif('test/data/*.jpg') WHERE taken_at >= '2024-01-01' ORDER BY filename;
+----
+test/data/a.jpg
+test/data/b.jpg
+
+query II
+SELECT year(taken_at) AS y, count(*) FROM read_exif('test/data/*.jpg') WHERE taken_at IS NOT NULL GROUP BY y ORDER BY y;
+----
+2023	1
+2024	1
+2025	1

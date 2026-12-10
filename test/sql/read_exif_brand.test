@@ -1,0 +1,22 @@
+# name: test/sql/read_exif_brand.test
+# description: brand is the EXIF Make tag (who made the camera), read next to device (the Model tag)
+# group: [sql]
+
+require duckroom
+
+# Every test image that names its maker; all others have no Make tag
+query III
+SELECT filename, brand, device FROM read_exif('test/data/**/*') WHERE brand IS NOT NULL ORDER BY filename;
+----
+test/data/a.jpg	Apple	iPhone 15
+test/data/b.jpg	Canon	Canon EOS R6
+test/data/c.jpg	Apple	iPhone 11
+test/data/metadata/dates_original.jpg	Test Brand	NULL
+test/data/metadata/late_exif.jpg	Example	Late Header Cam
+
+# A typical filter: every photo from one maker, whatever the model
+query I
+SELECT filename FROM read_exif('test/data/*') WHERE brand = 'Apple' ORDER BY filename;
+----
+test/data/a.jpg
+test/data/c.jpg

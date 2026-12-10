@@ -1,7 +1,7 @@
 # duckroom
 
 A DuckDB extension that lets you query image metadata with SQL, straight from a folder of files:
-which camera took a photo, which program last wrote it, and whether the file says it was made
+which camera took a photo and when, how large it is, which program last wrote it, and whether the file says it was made
 with AI or carries Content Credentials (C2PA).
 
 ```sql
@@ -21,16 +21,20 @@ WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 `read_exif(pattern)` takes a file path or a glob pattern (`*`, `**`, `~` all work) and returns one
 row per matching file:
 
-| Column        | Type      | Meaning                                                                                                                           |
-| ------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `filename`    | `VARCHAR` | path of the file, as matched by the pattern                                                                                       |
-| `device`      | `VARCHAR` | camera model from the EXIF `Model` tag (0x0110), e.g. `iPhone 11`; `NULL` if there is none                                        |
-| `size`        | `BIGINT`  | file size in bytes                                                                                                                |
-| `format`      | `VARCHAR` | `jpeg` or `png`, detected from the file's first bytes; `NULL` for any other file                                                  |
-| `software`    | `VARCHAR` | the program that wrote the file, from the EXIF `Software` tag (0x0131), e.g. `Adobe Photoshop 24.1`; `NULL` if there is none      |
-| `has_c2pa`    | `BOOLEAN` | `true` when the file carries a C2PA manifest (Content Credentials); `false` for a JPEG or PNG without one; `NULL` for other files |
-| `source_type` | `VARCHAR` | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`; `NULL` if there is none         |
-| `generator`   | `VARCHAR` | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`; `NULL` without C2PA                             |
+| Column        | Type        | Meaning                                                                                                                                                                        |
+| ------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `filename`    | `VARCHAR`   | path of the file, as matched by the pattern                                                                                                                                    |
+| `brand`       | `VARCHAR`   | who made the camera, from the EXIF `Make` tag (0x010F), e.g. `Apple`, `NIKON CORPORATION`, as the file writes it; `NULL` if none                                               |
+| `device`      | `VARCHAR`   | camera model from the EXIF `Model` tag (0x0110), e.g. `iPhone 11`; `NULL` if there is none                                                                                     |
+| `taken_at`    | `TIMESTAMP` | when the photo was taken (EXIF `DateTimeOriginal`), else when the file was last changed (EXIF `DateTime`); camera local time, no time zone; `NULL` if none or not a valid time |
+| `width`       | `INTEGER`   | image width in pixels, from the JPEG `SOF` segment or the PNG `IHDR` chunk; `NULL` if not found                                                                                |
+| `height`      | `INTEGER`   | image height in pixels, found the same way                                                                                                                                     |
+| `size`        | `BIGINT`    | file size in bytes                                                                                                                                                             |
+| `format`      | `VARCHAR`   | `jpeg` or `png`, detected from the file's first bytes; `NULL` for any other file                                                                                               |
+| `software`    | `VARCHAR`   | the program that wrote the file, from the EXIF `Software` tag (0x0131), e.g. `Adobe Photoshop 24.1`; `NULL` if there is none                                                   |
+| `has_c2pa`    | `BOOLEAN`   | `true` when the file carries a C2PA manifest (Content Credentials); `false` for a JPEG or PNG without one; `NULL` for other files                                              |
+| `source_type` | `VARCHAR`   | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`; `NULL` if there is none                                                      |
+| `generator`   | `VARCHAR`   | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`; `NULL` without C2PA                                                                          |
 
 The format is detected from the file's contents (its "magic bytes"), not from its name, so a text
 file named `photo.jpg` gets `format = NULL`. A file that is damaged or has no metadata gives `NULL`
@@ -42,21 +46,22 @@ in that column instead of failing the query. A pattern that matches no file stop
 With the test images in `test/data/`:
 
 ```sql
-SELECT * FROM read_exif('test/data/*') ORDER BY filename;
+SELECT filename, brand, device, taken_at, width, height, format
+FROM read_exif('test/data/*') WHERE format IS NOT NULL ORDER BY filename;
 ```
 
 ```
-┌───────────────────────┬──────────────┬────────┬─────────┬──────────┬──────────┬─────────────────────────┬────────────────────────────────────┐
-│       filename        │    device    │  size  │ format  │ software │ has_c2pa │       source_type       │             generator              │
-│        varchar        │   varchar    │ int64  │ varchar │ varchar  │ boolean  │         varchar         │              varchar               │
-├───────────────────────┼──────────────┼────────┼─────────┼──────────┼──────────┼─────────────────────────┼────────────────────────────────────┤
-│ test/data/a.jpg       │ iPhone 15    │    780 │ jpeg    │ NULL     │ false    │ NULL                    │ NULL                               │
-│ test/data/b.jpg       │ Canon EOS R6 │    784 │ jpeg    │ NULL     │ false    │ NULL                    │ NULL                               │
-│ test/data/c.jpg       │ iPhone 11    │    959 │ jpeg    │ 17.5.1   │ false    │ NULL                    │ NULL                               │
-│ test/data/d.png       │ NULL         │     80 │ png     │ NULL     │ false    │ NULL                    │ NULL                               │
-│ test/data/e.jpeg      │ NULL         │ 929678 │ jpeg    │ NULL     │ true     │ trainedAlgorithmicMedia │ Google C2PA Core Generator Library │
-│ test/data/no_exif.jpg │ NULL         │ 178652 │ jpeg    │ NULL     │ false    │ NULL                    │ NULL                               │
-└───────────────────────┴──────────────┴────────┴─────────┴──────────┴──────────┴─────────────────────────┴────────────────────────────────────┘
+┌───────────────────────┬─────────┬──────────────┬─────────────────────┬───────┬────────┬─────────┐
+│       filename        │  brand  │    device    │      taken_at       │ width │ height │ format  │
+│        varchar        │ varchar │   varchar    │      timestamp      │ int32 │ int32  │ varchar │
+├───────────────────────┼─────────┼──────────────┼─────────────────────┼───────┼────────┼─────────┤
+│ test/data/a.jpg       │ Apple   │ iPhone 15    │ 2025-07-14 09:30:00 │    16 │     12 │ jpeg    │
+│ test/data/b.jpg       │ Canon   │ Canon EOS R6 │ 2024-12-24 18:05:30 │    12 │     16 │ jpeg    │
+│ test/data/c.jpg       │ Apple   │ iPhone 11    │ 2023-05-20 14:12:45 │    16 │     12 │ jpeg    │
+│ test/data/d.png       │ NULL    │ NULL         │ NULL                │    16 │      8 │ png     │
+│ test/data/e.jpeg      │ NULL    │ NULL         │ NULL                │   864 │   1152 │ jpeg    │
+│ test/data/no_exif.jpg │ NULL    │ NULL         │ NULL                │  1456 │    816 │ jpeg    │
+└───────────────────────┴─────────┴──────────────┴─────────────────────┴───────┴────────┴─────────┘
 ```
 
 `no_exif.jpg` is a photo downloaded from the web, where the EXIF data was removed, so its device is
@@ -77,7 +82,8 @@ With the files in `test/data/metadata/`:
 
 ```sql
 SELECT filename, software, has_c2pa, source_type, generator
-FROM read_exif('test/data/metadata/*.jpg') ORDER BY filename;
+FROM read_exif('test/data/metadata/*.jpg') WHERE has_c2pa OR source_type IS NOT NULL
+ORDER BY filename;
 ```
 
 ```
@@ -89,7 +95,6 @@ FROM read_exif('test/data/metadata/*.jpg') ORDER BY filename;
 │ test/data/metadata/ai_xmp_element.jpg   │ NULL                │ false    │ compositeWithTrainedAlgorithmicMedia │ NULL             │
 │ test/data/metadata/c2pa_created.jpg     │ NULL                │ true     │ algorithmicMedia                     │ make_test_images │
 │ test/data/metadata/c2pa_edited.jpg      │ NULL                │ true     │ NULL                                 │ make_test_images │
-│ test/data/metadata/late_exif.jpg        │ NULL                │ false    │ NULL                                 │ NULL             │
 └─────────────────────────────────────────┴─────────────────────┴──────────┴──────────────────────────────────────┴──────────────────┘
 ```
 
@@ -98,8 +103,9 @@ FROM read_exif('test/data/metadata/*.jpg') ORDER BY filename;
 lists versions, e.g. `make_test_images/0.33.1 c2pa-rs/0.33.1`). The two test files above were made
 with `make_test_images`, the c2pa-rs test tool.
 
-`test/data/e.jpeg` is an image made with Google's generative AI (its row is in the
-[Example](#example) above). Its manifest records two actions, both labeled
+`test/data/e.jpeg` is an image made with Google's generative AI: `read_exif` gives it
+`has_c2pa = true`, `source_type = trainedAlgorithmicMedia` and `generator = Google C2PA Core
+Generator Library`. Its manifest records two actions, both labeled
 `trainedAlgorithmicMedia`: `c2pa.created` ("Created by Google Generative AI.") and `c2pa.edited`
 ("Added imperceptible SynthId watermark."). SynthID itself is a watermark hidden in the pixels;
 `read_exif` only sees the manifest's note about it.
@@ -156,8 +162,9 @@ SELECT generator, count(*) AS n FROM read_exif('~/Downloads/**/*') WHERE has_c2p
 - **PNG:** only the chunks before the image data (the first `IDAT` chunk) are read, so an `eXIf`
   chunk written after the image is not seen. Compressed text chunks (`zTXt`, compressed `iTXt`)
   are skipped, so XMP stored compressed is not read.
-- **Fields:** camera model, software and provenance labels only. There is no make, date, GPS, or
-  image dimensions yet.
+- **Fields:** camera maker and model, time, image size, software and provenance labels only.
+  There is no GPS, lens or exposure data yet. `taken_at` has no time zone, because most cameras
+  do not record one.
 - **Reads only the start of each file:** the first 64 KB, and more only when a metadata segment
   (JPEG) or chunk (PNG) continues past it (large C2PA manifests often do), up to 4 MB. Metadata
   stored after the start of the image data is not seen.
@@ -264,6 +271,10 @@ If you forget `LOAD`, DuckDB answers _"Table Function with name read_exif does n
    GROUP BY device
    ORDER BY photos DESC;
 
+   -- Photos taken in 2024, by month
+   SELECT month(taken_at) AS month, count(*) FROM read_exif('~/Pictures/**/*')
+   WHERE year(taken_at) = 2024 GROUP BY month ORDER BY month;
+
    -- Photos larger than 5 MB taken with an iPhone
    SELECT filename, size FROM read_exif('~/Pictures/**/*')
    WHERE device LIKE 'iPhone%' AND size > 5 * 1024 * 1024;
@@ -314,7 +325,10 @@ make test T=test/sql/read_exif_device.test
 | `read_exif_files.test`       | one row per matching file, `**` subfolders, the error when nothing matches, 3,000 files (two output batches) |
 | `read_exif_format.test`      | JPEG/PNG detection from the first bytes; a text file named `.jpg` gets `NULL` in every column                |
 | `read_exif_size.test`        | file size, and filtering on it                                                                               |
+| `read_exif_brand.test`       | the EXIF Make tag, and filtering by maker                                                                    |
 | `read_exif_device.test`      | camera model from JPEG and PNG EXIF, including EXIF past 64 KB; EXIF after PNG image data is not read        |
+| `read_exif_taken_at.test`    | capture time over change time, an unset camera clock gives `NULL`, comparing and grouping by time           |
+| `read_exif_dimensions.test`  | width and height from JPEG SOF and PNG IHDR, including a SOF segment that starts at exactly 64 KB           |
 | `read_exif_software.test`    | the EXIF Software tag in JPEG and PNG                                                                        |
 | `read_exif_c2pa.test`        | `has_c2pa` and `generator` for JPEG (APP11) and PNG (`caBX`), including a real Google AI image               |
 | `read_exif_source_type.test` | source type from C2PA and from XMP (JPEG and PNG), and finding AI images with `ILIKE`                        |
