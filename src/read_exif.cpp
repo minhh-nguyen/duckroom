@@ -31,38 +31,11 @@ static unique_ptr<FunctionData> ReadExifBind(ClientContext &context, TableFuncti
 	auto &fs = FileSystem::GetFileSystem(context);
 	string pattern = input.inputs[0].ToString();
 	auto files = fs.GlobFiles(pattern, FileGlobOptions::DISALLOW_EMPTY);
-	string file_column = "filename";
-	names.emplace_back(file_column);
-
-	string device_column = "device"; // the source of the image e.g., iphone11, computer, ...
-	names.emplace_back(device_column);
-
-	string file_size = "size";
-	names.emplace_back(file_size);
-
-	string format_column = "format"; // e.g. jpeg, png; NULL when the file is not a known image
-	names.emplace_back(format_column);
-
-	string software_column = "software"; // the program that wrote the file, e.g. Adobe Photoshop
-	names.emplace_back(software_column);
-
-	string c2pa_column = "has_c2pa"; // true when the file carries C2PA Content Credentials
-	names.emplace_back(c2pa_column);
-
-	string source_type_column = "source_type"; // IPTC digital source type, e.g. trainedAlgorithmicMedia
-	names.emplace_back(source_type_column);
-
-	string generator_column = "generator"; // the tool that wrote the C2PA manifest, e.g. Google's library
-	names.emplace_back(generator_column);
-
-	return_types.push_back(LogicalType::VARCHAR);
-	return_types.push_back(LogicalType::VARCHAR);
-	return_types.push_back(LogicalType::BIGINT);
-	return_types.push_back(LogicalType::VARCHAR);
-	return_types.push_back(LogicalType::VARCHAR);
-	return_types.push_back(LogicalType::BOOLEAN);
-	return_types.push_back(LogicalType::VARCHAR);
-	return_types.push_back(LogicalType::VARCHAR);
+	// device: EXIF Model; software: EXIF Software; format: jpeg/png, NULL for other files;
+	// source_type: IPTC digital source type; generator: the tool that wrote the C2PA manifest
+	names = {"filename", "device", "size", "format", "software", "has_c2pa", "source_type", "generator"};
+	return_types = {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::BIGINT,  LogicalType::VARCHAR,
+	                LogicalType::VARCHAR, LogicalType::BOOLEAN, LogicalType::VARCHAR, LogicalType::VARCHAR};
 
 	auto result = make_uniq<ReadExifBindData>();
 	result->file_infos = std::move(files);
@@ -103,16 +76,12 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 		vector<uint8_t> buffer(bytes_to_read);
 		handle->Read(buffer.data(), bytes_to_read, 0);
 
-		// Look at the magic bytes first; each format has its own parser after that
 		string format = DetectFormat(buffer.data(), buffer.size());
 
-		// Each format has its own parser; both work on the bytes read so far
-		auto parse = [&format](const vector<uint8_t> &bytes, ImageMetadata &metadata) {
-			if (format == "jpeg") {
-				ReadJpegMetadata(bytes.data(), bytes.size(), metadata);
-			} else if (format == "png") {
-				ReadPngMetadata(bytes.data(), bytes.size(), metadata);
-			}
+		// Each parser returns false at once for the other format
+		auto parse = [](const vector<uint8_t> &bytes, ImageMetadata &metadata) {
+			ReadJpegMetadata(bytes.data(), bytes.size(), metadata) ||
+			    ReadPngMetadata(bytes.data(), bytes.size(), metadata);
 		};
 		ImageMetadata metadata;
 		parse(buffer, metadata);
