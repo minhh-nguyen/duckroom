@@ -149,10 +149,32 @@ static bool SetSourceType(const char *text, idx_t length, string &out) {
 	return true;
 }
 
+// Reads the CBOR text string whose header byte is data[header]. The header holds the length:
+// 0x60 + n for n < 24, 0x78 n, or 0x79 n n. Sets [value, value + length) to the text and returns
+// true when the whole text lies inside the data.
+static bool ReadCborText(const uint8_t *data, idx_t size, idx_t header, idx_t &value, idx_t &length) {
+	if (header >= size) {
+		return false;
+	}
+	uint8_t first = data[header];
+	if (first >= 0x60 && first < 0x78) {
+		length = first - 0x60;
+		value = header + 1;
+	} else if (first == 0x78 && header + 2 <= size) {
+		length = data[header + 1];
+		value = header + 2;
+	} else if (first == 0x79 && header + 3 <= size) {
+		length = ReadU16BE(data, header + 1);
+		value = header + 3;
+	} else {
+		return false;
+	}
+	return value <= size && length <= size - value;
+}
+
 // Looks for the C2PA "digitalSourceType" field in a piece of a C2PA manifest.
 // The manifest is CBOR: the key is a 17-byte text string (header byte 0x71), and the value is a
-// text string whose header holds its length (0x60 + n for n < 24, 0x78 n, or 0x79 n n).
-// The last match wins: the active manifest comes after the manifests of earlier versions.
+// text string. The last match wins: the active manifest comes after the manifests of earlier versions.
 static void FindC2paSourceType(const uint8_t *data, idx_t size, string &out) {
 	static const char KEY[] = "\x71"
 	                          "digitalSourceType";
@@ -161,26 +183,59 @@ static void FindC2paSourceType(const uint8_t *data, idx_t size, string &out) {
 		if (memcmp(data + pos, KEY, key_length) != 0) {
 			continue;
 		}
-		idx_t header = pos + key_length;
-		uint8_t first = data[header];
-		idx_t length;
 		idx_t value;
-		if (first >= 0x60 && first < 0x78) {
-			length = first - 0x60;
-			value = header + 1;
-		} else if (first == 0x78 && header + 2 <= size) {
-			length = data[header + 1];
-			value = header + 2;
-		} else if (first == 0x79 && header + 3 <= size) {
-			length = ReadU16BE(data, header + 1);
-			value = header + 3;
-		} else {
-			continue;
+		idx_t length;
+		if (ReadCborText(data, size, pos + key_length, value, length)) {
+			SetSourceType(reinterpret_cast<const char *>(data + value), length, out);
 		}
-		if (value > size || length > size - value) {
-			continue;
+	}
+}
+
+// Sets `out` to text[0, length) when it is valid, non-empty UTF-8.
+static void SetText(const uint8_t *text, idx_t length, string &out) {
+	auto chars = reinterpret_cast<const char *>(text);
+	if (length > 0 && Utf8Proc::IsValid(chars, length)) {
+		out = string(chars, length);
+	}
+}
+
+// How far after the claim_generator_info key we look for its "name" key. The value is a map, or
+// an array of maps whose first map is the main tool, so "name" is among its first few fields.
+static constexpr idx_t GENERATOR_NAME_WINDOW = 64;
+
+// Looks for the tool that wrote a C2PA claim, in a piece of a C2PA manifest. Newer claims hold
+// claim_generator_info, a map with a "name" (key header 0x74, 20 bytes); older claims hold
+// claim_generator, one text such as "Adobe_Photoshop/24.0 c2pa-rs/0.16" (key header 0x6F, 15 bytes).
+// As with the source type, the last match of each wins.
+static void FindC2paGenerator(const uint8_t *data, idx_t size, string &info_name, string &claim_generator) {
+	// The header byte is a separate literal so that the hex escape does not swallow the 'c'
+	static const char INFO_KEY[] = "\x74"
+	                               "claim_generator_info";
+	static const char TEXT_KEY[] = "\x6f"
+	                               "claim_generator";
+	static const char NAME_KEY[] = "\x64"
+	                               "name";
+	const idx_t info_length = sizeof(INFO_KEY) - 1;
+	const idx_t text_length = sizeof(TEXT_KEY) - 1;
+	const idx_t name_length = sizeof(NAME_KEY) - 1;
+	idx_t value;
+	idx_t length;
+	for (idx_t pos = 0; pos + text_length < size; pos++) {
+		if (pos + info_length < size && memcmp(data + pos, INFO_KEY, info_length) == 0) {
+			idx_t start = pos + info_length;
+			idx_t window_end = MinValue<idx_t>(size, start + GENERATOR_NAME_WINDOW);
+			for (idx_t name = start; name + name_length < window_end; name++) {
+				if (memcmp(data + name, NAME_KEY, name_length) == 0) {
+					if (ReadCborText(data, size, name + name_length, value, length)) {
+						SetText(data + value, length, info_name);
+					}
+					break;
+				}
+			}
+		} else if (memcmp(data + pos, TEXT_KEY, text_length) == 0 &&
+		           ReadCborText(data, size, pos + text_length, value, length)) {
+			SetText(data + value, length, claim_generator);
 		}
-		SetSourceType(reinterpret_cast<const char *>(data + value), length, out);
 	}
 }
 
@@ -236,6 +291,8 @@ bool ReadJpegMetadata(const uint8_t *data, idx_t size, JpegMetadata &result) {
 	const idx_t xmp_id_length = sizeof(XMP_ID); // including the 0 byte that ends it
 	bool in_c2pa = false;                       // true after the first segment of a C2PA store
 	string xmp_source_type;
+	string generator_info_name;  // from claim_generator_info
+	string generator_claim_text; // from claim_generator
 
 	// After FF D8 comes a list of segments: FF, marker (1 byte), length (2 bytes), content.
 	// The length counts itself but not the FF and marker bytes.
@@ -286,6 +343,7 @@ bool ReadJpegMetadata(const uint8_t *data, idx_t size, JpegMetadata &result) {
 			if (in_c2pa) {
 				// A field split across two segments is missed; see FindC2paSourceType
 				FindC2paSourceType(data + content, content_length, result.source_type);
+				FindC2paGenerator(data + content, content_length, generator_info_name, generator_claim_text);
 			}
 		}
 
@@ -300,6 +358,8 @@ bool ReadJpegMetadata(const uint8_t *data, idx_t size, JpegMetadata &result) {
 	if (result.source_type.empty()) {
 		result.source_type = xmp_source_type;
 	}
+	// claim_generator_info names the tool alone; claim_generator also packs in versions and libraries
+	result.generator = generator_info_name.empty() ? generator_claim_text : generator_info_name;
 	return true;
 }
 

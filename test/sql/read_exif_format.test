@@ -6,14 +6,18 @@ require duckroom
 
 # The test images:
 #   a.jpg, b.jpg, c.jpg, no_exif.jpg: JPEG files (start with FF D8)
+#   e.jpeg: a JPEG file with the .jpeg extension; the name does not matter, the bytes do
 #   d.png: a 16x8 PNG file (starts with 89 50 4E 47 0D 0A 1A 0A)
+# The pattern also matches hidden files, such as the .DS_Store that macOS Finder writes into a
+# folder it opens, so they are left out here to keep the result the same on every machine
 query II
-SELECT filename, format FROM read_exif('test/data/*') ORDER BY filename;
+SELECT filename, format FROM read_exif('test/data/*') WHERE filename NOT LIKE 'test/data/.%' ORDER BY filename;
 ----
 test/data/a.jpg	jpeg
 test/data/b.jpg	jpeg
-test/data/c.jpg	jpeg
+test/data/c.jpg	jpeg´
 test/data/d.png	png
+test/data/e.jpeg	jpeg
 test/data/no_exif.jpg	jpeg
 
 # Filtering on the format returns only the PNG file

@@ -52,12 +52,16 @@ static unique_ptr<FunctionData> ReadExifBind(ClientContext &context, TableFuncti
 	string source_type_column = "source_type"; // IPTC digital source type, e.g. trainedAlgorithmicMedia
 	names.emplace_back(source_type_column);
 
+	string generator_column = "generator"; // the tool that wrote the C2PA manifest, e.g. Google's library
+	names.emplace_back(generator_column);
+
 	return_types.push_back(LogicalType::VARCHAR);
 	return_types.push_back(LogicalType::VARCHAR);
 	return_types.push_back(LogicalType::BIGINT);
 	return_types.push_back(LogicalType::VARCHAR);
 	return_types.push_back(LogicalType::VARCHAR);
 	return_types.push_back(LogicalType::BOOLEAN);
+	return_types.push_back(LogicalType::VARCHAR);
 	return_types.push_back(LogicalType::VARCHAR);
 
 	auto result = make_uniq<ReadExifBindData>();
@@ -86,6 +90,7 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 	auto &software_col = output.data[4];
 	auto &c2pa_col = output.data[5];
 	auto &source_type_col = output.data[6];
+	auto &generator_col = output.data[7];
 	while (state.next_file < bind_data.file_infos.size() && count < STANDARD_VECTOR_SIZE) {
 		auto &file = bind_data.file_infos[state.next_file];
 		filename_col.Append(Value(file.path));
@@ -128,6 +133,7 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 		// C2PA is only looked for in JPEG files so far, so other files get NULL (unknown), not false
 		c2pa_col.Append(format == "jpeg" ? Value::BOOLEAN(jpeg.has_c2pa) : Value());
 		source_type_col.Append(text_or_null(jpeg.source_type));
+		generator_col.Append(text_or_null(jpeg.generator));
 
 		state.next_file++;
 		count++;

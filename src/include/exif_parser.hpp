@@ -20,6 +20,9 @@ struct JpegMetadata {
 	//! IPTC digital source type, e.g. "trainedAlgorithmicMedia" for AI-generated images. Taken from
 	//! the C2PA manifest, else from XMP. Read as written in the file: the C2PA signature is not checked.
 	string source_type;
+	//! The tool that wrote the C2PA manifest, e.g. "Google C2PA Core Generator Library": the first
+	//! name in claim_generator_info, else the claim_generator text. Not checked against the signature.
+	string generator;
 	//! When a metadata segment runs past the end of the data, the number of bytes from the start of
 	//! the file needed to read it whole; 0 when every segment before the image data was complete.
 	idx_t bytes_needed = 0;

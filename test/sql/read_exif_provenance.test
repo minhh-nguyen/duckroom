@@ -1,5 +1,5 @@
 # name: test/sql/read_exif_provenance.test
-# description: read_exif exposes software, has_c2pa and source_type, and reads past 64 KB when metadata continues
+# description: read_exif exposes software, has_c2pa, source_type and generator, and reads past 64 KB when metadata continues
 # group: [sql]
 
 require duckroom
@@ -52,3 +52,32 @@ query II
 SELECT format, has_c2pa FROM read_exif('test/data/d.png');
 ----
 png	NULL
+
+# The tool that wrote the C2PA manifest, from the "name" in claim_generator_info. Files without
+# C2PA get NULL; an AI label in XMP does not name a generator.
+query II
+SELECT filename, generator FROM read_exif('test/data/metadata/*.jpg') ORDER BY filename;
+----
+test/data/metadata/ai_xmp_attribute.jpg	NULL
+test/data/metadata/ai_xmp_element.jpg	NULL
+test/data/metadata/c2pa_created.jpg	make_test_images
+test/data/metadata/c2pa_edited.jpg	make_test_images
+test/data/metadata/late_exif.jpg	NULL
+
+# e.jpeg: an image made with Google's generative AI. Its C2PA manifest (one APP11 segment) declares
+# trainedAlgorithmicMedia twice (c2pa.created, then c2pa.edited for the SynthID watermark), and its
+# claim_generator_info names Google's C2PA library. It has no EXIF, so device and software are NULL.
+query IIIIII
+SELECT device, software, format, has_c2pa, source_type, generator FROM read_exif('test/data/e.jpeg');
+----
+NULL	NULL	jpeg	true	trainedAlgorithmicMedia	Google C2PA Core Generator Library
+
+# Every image in test/data that declares AI, by the tool that wrote its manifest
+query II
+SELECT filename, generator FROM read_exif('test/data/**/*')
+WHERE source_type ILIKE '%trainedAlgorithmicMedia'
+ORDER BY filename;
+----
+test/data/e.jpeg	Google C2PA Core Generator Library
+test/data/metadata/ai_xmp_attribute.jpg	NULL
+test/data/metadata/ai_xmp_element.jpg	NULL

@@ -17,5 +17,10 @@ format format-check format-fix: export PYTHON = $(FORMAT_PYTHON)
 format format-check format-fix: export PREPARE_VENV = .cache/prepare-venv-py312
 endif
 
+# Without an explicit version, DuckDB records its commit hash (e.g. 8d78114e90) as the version, and
+# an installed DuckDB (v2.0.1) refuses to load the extension. When the duckdb submodule sits exactly
+# on a release tag, build as that release. Override with: OVERRIDE_GIT_DESCRIBE=<tag> make
+OVERRIDE_GIT_DESCRIBE ?= $(shell git -C duckdb describe --tags --exact-match 2>/dev/null)
+
 # Include the Makefile from extension-ci-tools
 include extension-ci-tools/makefiles/duckdb_extension.Makefile

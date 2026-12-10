@@ -12,8 +12,6 @@ SELECT filename, source_type FROM read_exif('~/Downloads/**/*')
 WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 ```
 
-The extension is named `duckroom`, like the repository. The function name `read_exif` may change.
-
 > [!NOTE]
 > This is an early, work-in-progress project. It reads JPEG and PNG files and extracts only a
 > few fields. See [Limitations](#limitations).
@@ -23,19 +21,21 @@ The extension is named `duckroom`, like the repository. The function name `read_
 `read_exif(pattern)` takes a file path or a glob pattern (`*`, `**`, `~` all work) and returns one
 row per matching file:
 
-| Column     | Type      | Meaning                                                                                    |
-| ---------- | --------- | ------------------------------------------------------------------------------------------ |
-| `filename` | `VARCHAR` | path of the file, as matched by the pattern                                                |
-| `device`   | `VARCHAR` | camera model from the EXIF `Model` tag (0x0110), e.g. `iPhone 11`; `NULL` if there is none |
-| `size`     | `BIGINT`  | file size in bytes                                                                         |
-| `format`   | `VARCHAR` | `jpeg` or `png`, detected from the file's first bytes; `NULL` for any other file           |
-| `software` | `VARCHAR` | the program that wrote the file, from the EXIF `Software` tag (0x0131), e.g. `Adobe Photoshop 24.1`; `NULL` if there is none |
-| `has_c2pa` | `BOOLEAN` | `true` when the file carries a C2PA manifest (Content Credentials); `NULL` for non-JPEG files, which are not checked yet |
-| `source_type` | `VARCHAR` | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`; `NULL` if there is none |
+| Column        | Type      | Meaning                                                                                                                      |
+| ------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `filename`    | `VARCHAR` | path of the file, as matched by the pattern                                                                                  |
+| `device`      | `VARCHAR` | camera model from the EXIF `Model` tag (0x0110), e.g. `iPhone 11`; `NULL` if there is none                                   |
+| `size`        | `BIGINT`  | file size in bytes                                                                                                           |
+| `format`      | `VARCHAR` | `jpeg` or `png`, detected from the file's first bytes; `NULL` for any other file                                             |
+| `software`    | `VARCHAR` | the program that wrote the file, from the EXIF `Software` tag (0x0131), e.g. `Adobe Photoshop 24.1`; `NULL` if there is none |
+| `has_c2pa`    | `BOOLEAN` | `true` when the file carries a C2PA manifest (Content Credentials); `NULL` for non-JPEG files, which are not checked yet     |
+| `source_type` | `VARCHAR` | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`; `NULL` if there is none    |
+| `generator`   | `VARCHAR` | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`; `NULL` without C2PA                        |
 
 The format is detected from the file's contents (its "magic bytes"), not from its name, so a text
 file named `photo.jpg` gets `format = NULL`. A file that is damaged or has no metadata gives `NULL`
-in that column instead of failing the query. A pattern that matches no file is an error.
+in that column instead of failing the query. A pattern that matches no file stops the query with
+`No files found that match the pattern`.
 
 ### Example
 
@@ -46,20 +46,21 @@ SELECT * FROM read_exif('test/data/*') ORDER BY filename;
 ```
 
 ```
-┌───────────────────────┬──────────────┬────────┬─────────┬──────────┬──────────┬─────────────┐
-│       filename        │    device    │  size  │ format  │ software │ has_c2pa │ source_type │
-│        varchar        │   varchar    │ int64  │ varchar │ varchar  │ boolean  │   varchar   │
-├───────────────────────┼──────────────┼────────┼─────────┼──────────┼──────────┼─────────────┤
-│ test/data/a.jpg       │ iPhone 15    │    780 │ jpeg    │ NULL     │ false    │ NULL        │
-│ test/data/b.jpg       │ Canon EOS R6 │    784 │ jpeg    │ NULL     │ false    │ NULL        │
-│ test/data/c.jpg       │ iPhone 11    │    959 │ jpeg    │ 17.5.1   │ false    │ NULL        │
-│ test/data/d.png       │ NULL         │     80 │ png     │ NULL     │ NULL     │ NULL        │
-│ test/data/no_exif.jpg │ NULL         │ 178652 │ jpeg    │ NULL     │ false    │ NULL        │
-└───────────────────────┴──────────────┴────────┴─────────┴──────────┴──────────┴─────────────┘
+┌───────────────────────┬──────────────┬────────┬─────────┬──────────┬──────────┬─────────────────────────┬────────────────────────────────────┐
+│       filename        │    device    │  size  │ format  │ software │ has_c2pa │       source_type       │             generator              │
+│        varchar        │   varchar    │ int64  │ varchar │ varchar  │ boolean  │         varchar         │              varchar               │
+├───────────────────────┼──────────────┼────────┼─────────┼──────────┼──────────┼─────────────────────────┼────────────────────────────────────┤
+│ test/data/a.jpg       │ iPhone 15    │    780 │ jpeg    │ NULL     │ false    │ NULL                    │ NULL                               │
+│ test/data/b.jpg       │ Canon EOS R6 │    784 │ jpeg    │ NULL     │ false    │ NULL                    │ NULL                               │
+│ test/data/c.jpg       │ iPhone 11    │    959 │ jpeg    │ 17.5.1   │ false    │ NULL                    │ NULL                               │
+│ test/data/d.png       │ NULL         │     80 │ png     │ NULL     │ NULL     │ NULL                    │ NULL                               │
+│ test/data/e.jpeg      │ NULL         │ 929678 │ jpeg    │ NULL     │ true     │ trainedAlgorithmicMedia │ Google C2PA Core Generator Library │
+│ test/data/no_exif.jpg │ NULL         │ 178652 │ jpeg    │ NULL     │ false    │ NULL                    │ NULL                               │
+└───────────────────────┴──────────────┴────────┴─────────┴──────────┴──────────┴─────────────────────────┴────────────────────────────────────┘
 ```
 
 `no_exif.jpg` is a photo downloaded from the web, where the EXIF data was removed, so its device is
-`NULL`.
+`NULL`. `e.jpeg` is described under [Provenance](#provenance-ai-labels-and-content-credentials).
 
 ## Provenance: AI labels and Content Credentials
 
@@ -74,28 +75,42 @@ Two standards let a file say where it came from, and `read_exif` reads both:
 With the files in `test/data/metadata/`:
 
 ```sql
-SELECT filename, software, has_c2pa, source_type
+SELECT filename, software, has_c2pa, source_type, generator
 FROM read_exif('test/data/metadata/*.jpg') ORDER BY filename;
 ```
 
 ```
-┌─────────────────────────────────────────┬─────────────────────┬──────────┬──────────────────────────────────────┐
-│                filename                 │      software       │ has_c2pa │             source_type              │
-│                 varchar                 │       varchar       │ boolean  │               varchar                │
-├─────────────────────────────────────────┼─────────────────────┼──────────┼──────────────────────────────────────┤
-│ test/data/metadata/ai_xmp_attribute.jpg │ Image Generator 1.0 │ false    │ trainedAlgorithmicMedia              │
-│ test/data/metadata/ai_xmp_element.jpg   │ NULL                │ false    │ compositeWithTrainedAlgorithmicMedia │
-│ test/data/metadata/c2pa_created.jpg     │ NULL                │ true     │ algorithmicMedia                     │
-│ test/data/metadata/c2pa_edited.jpg      │ NULL                │ true     │ NULL                                 │
-│ test/data/metadata/late_exif.jpg        │ NULL                │ false    │ NULL                                 │
-└─────────────────────────────────────────┴─────────────────────┴──────────┴──────────────────────────────────────┘
+┌─────────────────────────────────────────┬─────────────────────┬──────────┬──────────────────────────────────────┬──────────────────┐
+│                filename                 │      software       │ has_c2pa │             source_type              │    generator     │
+│                 varchar                 │       varchar       │ boolean  │               varchar                │     varchar      │
+├─────────────────────────────────────────┼─────────────────────┼──────────┼──────────────────────────────────────┼──────────────────┤
+│ test/data/metadata/ai_xmp_attribute.jpg │ Image Generator 1.0 │ false    │ trainedAlgorithmicMedia              │ NULL             │
+│ test/data/metadata/ai_xmp_element.jpg   │ NULL                │ false    │ compositeWithTrainedAlgorithmicMedia │ NULL             │
+│ test/data/metadata/c2pa_created.jpg     │ NULL                │ true     │ algorithmicMedia                     │ make_test_images │
+│ test/data/metadata/c2pa_edited.jpg      │ NULL                │ true     │ NULL                                 │ make_test_images │
+│ test/data/metadata/late_exif.jpg        │ NULL                │ false    │ NULL                                 │ NULL             │
+└─────────────────────────────────────────┴─────────────────────┴──────────┴──────────────────────────────────────┴──────────────────┘
 ```
+
+`generator` names the tool that wrote the manifest: the first `name` in the manifest's
+`claim_generator_info`, or, in older manifests without it, the `claim_generator` text (which also
+lists versions, e.g. `make_test_images/0.33.1 c2pa-rs/0.33.1`). The two test files above were made
+with `make_test_images`, the c2pa-rs test tool.
+
+`test/data/e.jpeg` is an image made with Google's generative AI (its row is in the
+[Example](#example) above). Its manifest records two actions, both labeled
+`trainedAlgorithmicMedia`: `c2pa.created` ("Created by Google Generative AI.") and `c2pa.edited`
+("Added imperceptible SynthId watermark."). SynthID itself is a watermark hidden in the pixels;
+`read_exif` only sees the manifest's note about it.
 
 To find files that declare AI, match the end of the value and ignore case, because one IPTC value
 is `compositeWithTrainedAlgorithmicMedia` (capital T):
 
 ```sql
 SELECT filename FROM read_exif('~/Downloads/**/*') WHERE source_type ILIKE '%trainedAlgorithmicMedia';
+
+-- Which tools wrote the Content Credentials in my downloads?
+SELECT generator, count(*) AS n FROM read_exif('~/Downloads/**/*') WHERE has_c2pa GROUP BY generator;
 ```
 
 > [!IMPORTANT]
@@ -104,19 +119,10 @@ SELECT filename FROM read_exif('~/Downloads/**/*') WHERE source_type ILIKE '%tra
 > - The C2PA **signature is not checked**, so a manifest could be forged or belong to another file.
 > - A missing label proves nothing: metadata is easy to remove, and most images carry none.
 > - `has_c2pa` is checked in JPEG files only so far; other formats get `NULL`.
-> - `source_type` is found by looking for the `digitalSourceType` field in the manifest, not by
+> - `source_type` and `generator` are found by looking for their fields in the manifest, not by
 >   decoding the whole manifest. A value split across two APP11 segments is missed.
-
-Other queries:
-
-```sql
--- How many files of each format?
-SELECT format, count(*) AS n FROM read_exif('~/Pictures/**/*') GROUP BY format;
-
--- Photos larger than 5 MB taken with an iPhone
-SELECT filename, size FROM read_exif('~/Pictures/**/*.jpg')
-WHERE device LIKE 'iPhone%' AND size > 5 * 1024 * 1024;
-```
+> - `generator` is the tool that **wrote the manifest**, often a signing library, not necessarily
+>   the AI model or app that made the picture.
 
 ## Limitations
 
@@ -149,10 +155,10 @@ The extension is built with DuckDB's extension template tooling.
 
 This produces:
 
-| File                                                     | What it is             |
-| -------------------------------------------------------- | ---------------------- |
-| `build/release/duckdb`                                   | the DuckDB shell       |
-| `build/release/test/unittest`                            | the test runner        |
+| File                                                         | What it is             |
+| ------------------------------------------------------------ | ---------------------- |
+| `build/release/duckdb`                                       | the DuckDB shell       |
+| `build/release/test/unittest`                                | the test runner        |
 | `build/release/extension/duckroom/duckroom.duckdb_extension` | the loadable extension |
 
 ## Running
@@ -169,28 +175,43 @@ LOAD 'build/release/extension/duckroom/duckroom.duckdb_extension';
 SELECT * FROM read_exif('test/data/*');
 ```
 
-An extension only loads into the exact DuckDB version it was built against (here the `duckdb`
-submodule, DuckDB v2.0.1), so use this shell rather than a separately installed `duckdb`.
+### With a DuckDB you installed yourself
+
+An extension only loads into the exact DuckDB version it was built against: here the `duckdb`
+submodule, DuckDB v2.0.1. Check your version with `duckdb --version`; it must say `v2.0.1`.
+
+1. Build as usual (`GEN=ninja make`). The `Makefile` records the release tag of the `duckdb`
+   submodule (`v2.0.1`) as the version. Without it, DuckDB records its commit hash instead, and your
+   DuckDB refuses the file with _"The file was built specifically for DuckDB version
+   '8d78114e90'"_. If you see that error, the submodule is not on a release tag; set the version
+   yourself:
+
+   ```sh
+   OVERRIDE_GIT_DESCRIBE=v2.0.1 GEN=ninja make
+   ```
+
+2. Start DuckDB with `-unsigned`, and load the extension by its **absolute** path. On macOS an
+   installed `duckdb` is a hardened program, which refuses relative paths (_"relative path not
+   allowed in hardened program"_):
+
+   ```sh
+   duckdb -unsigned
+   ```
+
+   ```sql
+   LOAD '/Users/you/duckroom/build/release/extension/duckroom/duckroom.duckdb_extension';
+   SELECT * FROM read_exif('/Users/you/Pictures/**/*') WHERE has_c2pa;
+   ```
+
+If you forget `LOAD`, DuckDB answers _"Table Function with name read_exif does not exist!"_.
 
 ## Trying it on your own photos
 
-1. Build once (see [Building](#building)), then start the shell **from the repository root**, so
-   the relative path in `LOAD` works:
+1. Start DuckDB and `LOAD` the extension as in [Running](#running).
 
-   ```sh
-   cd <path-to>/duckroom
-   ./build/release/duckdb -unsigned
-   ```
-
-   From any other folder, give `LOAD` the absolute path instead, for example
-   `LOAD '/Users/you/duckroom/build/release/extension/duckroom/duckroom.duckdb_extension';`.
-
-2. Load the extension and point `read_exif` at your folder. `~` is your home folder and `**`
-   searches every subfolder:
+2. Point `read_exif` at your folder. `~` is your home folder and `**` searches every subfolder:
 
    ```sql
-   LOAD 'build/release/extension/duckroom/duckroom.duckdb_extension';
-
    SELECT filename, device, size
    FROM read_exif('~/Pictures/**/*')
    WHERE format = 'jpeg'
@@ -214,8 +235,9 @@ submodule, DuckDB v2.0.1), so use this shell rather than a separately installed 
    GROUP BY device
    ORDER BY photos DESC;
 
-   -- Every photo taken with a given phone
-   SELECT filename FROM read_exif('~/Pictures/**/*') WHERE device = 'iPhone 11';
+   -- Photos larger than 5 MB taken with an iPhone
+   SELECT filename, size FROM read_exif('~/Pictures/**/*')
+   WHERE device LIKE 'iPhone%' AND size > 5 * 1024 * 1024;
 
    -- Read the folder once, keep the result as a table, then query it quickly
    CREATE TABLE photos AS SELECT * FROM read_exif('~/Pictures/**/*');
@@ -236,9 +258,6 @@ Things to know:
 - **iPhones save HEIC by default, not JPEG.** HEIC is not supported yet, so those photos show
   `format = NULL`. Photos exported or shared as JPEG, or taken with _Settings → Camera → Formats →
   Most Compatible_, do work.
-- Files that are not images (text files, videos) still get a row, with `format = NULL`.
-- A pattern that matches no file at all stops the query with `No files found that match the
-pattern`. Check the path.
 - macOS may block the terminal from reading some folders, such as the Photos library. If you get
   a permission error, allow your terminal app under _System Settings → Privacy & Security_.
 
@@ -258,26 +277,26 @@ Run a single test file:
 make test T=test/sql/read_exif_device.test
 ```
 
-| Test                        | What it checks                                            |
-| --------------------------- | --------------------------------------------------------- |
-| `basic_query.test`          | one row per matching file                                 |
-| `read_exif_device.test`     | camera model from EXIF; `NULL` for a JPEG without EXIF    |
-| `read_exif_size.test`       | file size, and filtering on it                            |
-| `read_exif_format.test`     | JPEG/PNG detection; a text file named `.jpg` gives `NULL` |
-| `read_exif_provenance.test` | software, C2PA and source type; metadata that starts past 64 KB |
-| `read_exif_many_files.test` | 3,000 files, more than one output batch of 2,048 rows     |
+| Test                        | What it checks                                                                                               |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `basic_query.test`          | one row per matching file                                                                                    |
+| `read_exif_device.test`     | camera model from EXIF; `NULL` for a JPEG without EXIF                                                       |
+| `read_exif_size.test`       | file size, and filtering on it                                                                               |
+| `read_exif_format.test`     | JPEG/PNG detection; a text file named `.jpg` gives `NULL`                                                    |
+| `read_exif_provenance.test` | software, C2PA, source type and generator, including a real Google AI image; metadata that starts past 64 KB |
+| `read_exif_many_files.test` | 3,000 files, more than one output batch of 2,048 rows                                                        |
 
 Temporary test files go to `/tmp/duckroom-unittest`; set `DUCKDB_TEST_TEMP_DIR_ROOT` to change that.
 
 ## Project layout
 
-| Path                       | Contents                                                                               |
-| -------------------------- | -------------------------------------------------------------------------------------- |
-| `src/read_exif.cpp`        | the `read_exif` table function: globbing, reading files, output rows                   |
-| `src/exif_parser.cpp`      | format detection and the JPEG/EXIF parser; works on a byte buffer, no file or SQL code |
-| `src/duckroom_extension.cpp` | extension entry point; registers the functions                                       |
-| `test/sql/`, `test/data/`  | SQL tests and test images                                                              |
-| `docs/`                    | the original DuckDB extension template documentation                                   |
+| Path                         | Contents                                                                                                     |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `src/read_exif.cpp`          | the `read_exif` table function: globbing, reading files, output rows                                         |
+| `src/exif_parser.cpp`        | format detection and the JPEG metadata parser (EXIF, XMP, C2PA); works on a byte buffer, no file or SQL code |
+| `src/duckroom_extension.cpp` | extension entry point; registers the functions                                                               |
+| `test/sql/`, `test/data/`    | SQL tests and test images                                                                                    |
+| `docs/`                      | the original DuckDB extension template documentation                                                         |
 
 ## License
 
