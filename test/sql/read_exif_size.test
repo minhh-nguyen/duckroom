@@ -8,12 +8,14 @@ require waddle
 #   a.jpg: 780 byte
 #   b.jpg: 784 byte
 #   c.jpg: 959 byte
+#   no_exif.jpg: 178652 byte
 query II
 SELECT filename, size FROM read_exif('test/data/*.jpg') ORDER BY filename;
 ----
 test/data/a.jpg	780
 test/data/b.jpg	784
 test/data/c.jpg	959
+test/data/no_exif.jpg	178652
 
 # Filtering on file sizes returns only the size smaller than 900B
 query I

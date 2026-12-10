@@ -8,12 +8,14 @@ require waddle
 #   a.jpg: Apple, iPhone 15
 #   b.jpg: Canon, Canon EOS R6
 #   c.jpg: Apple, iPhone 11
+#   no_exif.jpg: a JPEG from the web with no EXIF data, so device is NULL
 query II
 SELECT filename, device FROM read_exif('test/data/*.jpg') ORDER BY filename;
 ----
 test/data/a.jpg	iPhone 15
 test/data/b.jpg	Canon EOS R6
 test/data/c.jpg	iPhone 11
+test/data/no_exif.jpg	NULL
 
 # Filtering on the model returns only the iPhone 11 photo, not the other Apple photo
 query I

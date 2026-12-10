@@ -10,3 +10,4 @@ SELECT filename FROM read_exif('test/data/*.jpg') ORDER BY filename;
 test/data/a.jpg
 test/data/b.jpg
 test/data/c.jpg
+test/data/no_exif.jpg

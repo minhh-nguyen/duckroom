@@ -34,9 +34,13 @@ static unique_ptr<FunctionData> ReadExifBind(ClientContext &context, TableFuncti
 	string file_size = "size";
 	names.emplace_back(file_size);
 
+	string format_column = "format"; // e.g. jpeg, png; NULL when the file is not a known image
+	names.emplace_back(format_column);
+
 	return_types.push_back(LogicalType::VARCHAR);
 	return_types.push_back(LogicalType::VARCHAR);
 	return_types.push_back(LogicalType::BIGINT);
+	return_types.push_back(LogicalType::VARCHAR);
 
 	auto result = make_uniq<ReadExifBindData>();
 	result->file_infos = std::move(files);
@@ -60,6 +64,7 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 	auto &filename_col = output.data[0];
 	auto &device_col = output.data[1];
 	auto &size_col = output.data[2];
+	auto &format_col = output.data[3];
 	while (state.next_file < bind_data.file_infos.size() && count < STANDARD_VECTOR_SIZE) {
 		auto &file = bind_data.file_infos[state.next_file];
 		filename_col.Append(Value(file.path));
@@ -72,14 +77,18 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 		vector<uint8_t> buffer(bytes_to_read);
 		handle->Read(buffer.data(), bytes_to_read, 0);
 
+		// Look at the magic bytes first; each format has its own parser after that
+		string format = DetectFormat(buffer.data(), buffer.size());
+
 		// The device is NULL when the file is not a JPEG or has no EXIF Model tag
 		string model;
-		if (ReadExifModel(buffer.data(), buffer.size(), model)) {
+		if (format == "jpeg" && ReadExifModel(buffer.data(), buffer.size(), model)) {
 			device_col.Append(Value(model));
 		} else {
 			device_col.Append(Value());
 		}
 		size_col.Append(Value::BIGINT(NumericCast<int64_t>(file_size)));
+		format_col.Append(format.empty() ? Value() : Value(format));
 
 		state.next_file++;
 		count++;
