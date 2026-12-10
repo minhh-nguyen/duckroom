@@ -26,11 +26,12 @@ SELECT filename FROM read_exif('test/data/*') WHERE format = 'png';
 ----
 test/data/d.png
 
-# A text file named .jpg is not an image, so its format is NULL
+# A text file named .jpg is not an image: its format is NULL, and so is every metadata column,
+# has_c2pa included (unknown, not false)
 statement ok
 COPY (SELECT 1 AS i) TO '{TEST_DIR}/not_an_image.jpg' (FORMAT csv);
 
-query I
-SELECT format FROM read_exif('{TEST_DIR}/not_an_image.jpg');
+query IIIIII
+SELECT format, device, software, has_c2pa, source_type, generator FROM read_exif('{TEST_DIR}/not_an_image.jpg');
 ----
-NULL
+NULL	NULL	NULL	NULL	NULL	NULL

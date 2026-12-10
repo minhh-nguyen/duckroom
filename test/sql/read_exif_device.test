@@ -1,20 +1,34 @@
 # name: test/sql/read_exif_device.test
-# description: read_exif exposes the EXIF Model tag as the device column
+# description: device is the EXIF Model tag, read from JPEG (APP1) and PNG (eXIf) files
 # group: [sql]
 
 require duckroom
 
-# Each test image comes from a different device:
-#   a.jpg: Apple, iPhone 15
-#   b.jpg: Canon, Canon EOS R6
-#   c.jpg: Apple, iPhone 11
-#   no_exif.jpg: a JPEG from the web with no EXIF data, so device is NULL
+# Every test image that has a camera model:
+#   a.jpg, b.jpg, c.jpg:  photos from an iPhone 15, a Canon EOS R6 and an iPhone 11
+#   late_exif.jpg, png_late_exif.png: EXIF that starts past the first 64 KB
+#   png_exif.png:         a PNG eXIf chunk holding a bare TIFF block
+#   png_xmp.png:          a PNG eXIf chunk that keeps the "Exif\0\0" prefix
 query II
-SELECT filename, device FROM read_exif('test/data/*.jpg') ORDER BY filename;
+SELECT filename, device FROM read_exif('test/data/**/*') WHERE device IS NOT NULL ORDER BY filename;
 ----
 test/data/a.jpg	iPhone 15
 test/data/b.jpg	Canon EOS R6
 test/data/c.jpg	iPhone 11
+test/data/metadata/late_exif.jpg	Late Header Cam
+test/data/metadata/png_exif.png	PNG Cam
+test/data/metadata/png_late_exif.png	Late PNG Cam
+test/data/metadata/png_xmp.png	Prefixed Cam
+
+# No model: a JPEG whose EXIF was removed, a PNG without metadata, and a PNG whose eXIf chunk
+# comes after the image data, which is not read
+query II
+SELECT filename, device FROM read_exif('test/data/**/*')
+WHERE filename IN ('test/data/no_exif.jpg', 'test/data/d.png', 'test/data/metadata/png_exif_after_idat.png')
+ORDER BY filename;
+----
+test/data/d.png	NULL
+test/data/metadata/png_exif_after_idat.png	NULL
 test/data/no_exif.jpg	NULL
 
 # Filtering on the model returns only the iPhone 11 photo, not the other Apple photo

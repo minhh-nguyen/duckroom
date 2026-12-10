@@ -85,7 +85,7 @@ static bool ReadAsciiEntry(const uint8_t *tiff, idx_t size, idx_t entry, bool li
 
 // Reads the Model (0x0110) and Software (0x0131) tags from a TIFF block (the part of the EXIF
 // segment after "Exif\0\0"). Every offset inside the block is counted from its first byte.
-static void ReadTiffTags(const uint8_t *tiff, idx_t size, JpegMetadata &result) {
+static void ReadTiffTags(const uint8_t *tiff, idx_t size, ImageMetadata &result) {
 	// TIFF header: byte order (2) + the number 42 (2) + offset of IFD0 (4)
 	if (size < 8) {
 		return;
@@ -272,15 +272,21 @@ static void FindXmpSourceType(const uint8_t *data, idx_t size, string &out) {
 	}
 }
 
+// Checks whether `jumbf` starts a C2PA manifest store: a JUMBF superbox, length (4) and "jumb" (4),
+// whose description box, length (4) and "jumd" (4), has a type id that starts with "c2pa".
+static bool IsC2paJumbf(const uint8_t *jumbf, idx_t length) {
+	return length >= 20 && memcmp(jumbf + 4, "jumb", 4) == 0 && memcmp(jumbf + 12, "jumd", 4) == 0 &&
+	       memcmp(jumbf + 16, "c2pa", 4) == 0;
+}
+
 // Checks whether an APP11 segment holds the start of a C2PA manifest store. The content is a
 // JPEG XT box: "JP" (2), box instance (2), sequence number (4), then a JUMBF superbox: length (4),
 // "jumb" (4), and its description box: length (4), "jumd" (4), and a type id that starts with "c2pa".
 static bool IsC2paStart(const uint8_t *content, idx_t length) {
-	return length >= 28 && content[0] == 'J' && content[1] == 'P' && memcmp(content + 12, "jumb", 4) == 0 &&
-	       memcmp(content + 20, "jumd", 4) == 0 && memcmp(content + 24, "c2pa", 4) == 0;
+	return length >= 8 && content[0] == 'J' && content[1] == 'P' && IsC2paJumbf(content + 8, length - 8);
 }
 
-bool ReadJpegMetadata(const uint8_t *data, idx_t size, JpegMetadata &result) {
+bool ReadJpegMetadata(const uint8_t *data, idx_t size, ImageMetadata &result) {
 	// A JPEG starts with FF D8 (Start Of Image)
 	if (size < 2 || data[0] != 0xFF || data[1] != 0xD8) {
 		return false;
@@ -359,6 +365,88 @@ bool ReadJpegMetadata(const uint8_t *data, idx_t size, JpegMetadata &result) {
 		result.source_type = xmp_source_type;
 	}
 	// claim_generator_info names the tool alone; claim_generator also packs in versions and libraries
+	result.generator = generator_info_name.empty() ? generator_claim_text : generator_info_name;
+	return true;
+}
+
+// Reads an iTXt chunk and, when it holds XMP, looks for the source type in it. An iTXt chunk is:
+// keyword, 0, compression flag (1), compression method (1), language tag, 0, translated keyword,
+// 0, then the text. XMP uses the keyword "XML:com.adobe.xmp" and is almost never compressed;
+// compressed text is skipped.
+static void ReadPngXmp(const uint8_t *data, idx_t size, string &out) {
+	static const char XMP_KEYWORD[] = "XML:com.adobe.xmp";
+	const idx_t keyword_length = sizeof(XMP_KEYWORD); // including the 0 byte that ends it
+	if (size < keyword_length + 2 || memcmp(data, XMP_KEYWORD, keyword_length) != 0) {
+		return;
+	}
+	idx_t pos = keyword_length;
+	if (data[pos] != 0) {
+		return; // compressed (zlib)
+	}
+	pos += 2; // compression flag and method
+	// Skip the language tag and the translated keyword, each ended by a 0 byte
+	for (int field = 0; field < 2; field++) {
+		const void *end = memchr(data + pos, 0, size - pos);
+		if (!end) {
+			return;
+		}
+		pos = static_cast<idx_t>(static_cast<const uint8_t *>(end) - data) + 1;
+	}
+	FindXmpSourceType(data + pos, size - pos, out);
+}
+
+bool ReadPngMetadata(const uint8_t *data, idx_t size, ImageMetadata &result) {
+	if (size < sizeof(PNG_SIGNATURE) || memcmp(data, PNG_SIGNATURE, sizeof(PNG_SIGNATURE)) != 0) {
+		return false;
+	}
+
+	static const char EXIF_ID[6] = {'E', 'x', 'i', 'f', '\0', '\0'};
+	string xmp_source_type;
+	string generator_info_name;  // from claim_generator_info
+	string generator_claim_text; // from claim_generator
+
+	// After the 8-byte signature comes a list of chunks: length (4, big-endian), type (4 letters),
+	// data (length bytes), CRC (4). The length counts only the data, so the next chunk starts
+	// 12 + length bytes after this one.
+	idx_t pos = sizeof(PNG_SIGNATURE);
+	while (size - pos >= 8) {
+		idx_t length = ReadU32(data, pos, false);
+		const uint8_t *type = data + pos + 4;
+		idx_t content = pos + 8;
+		if (memcmp(type, "IDAT", 4) == 0 || memcmp(type, "IEND", 4) == 0) {
+			break; // image data or end of file: only the metadata before the image is read
+		}
+		// The chunk (data and CRC) may end past our buffer: tell the caller how much to read
+		if (length > size - content || size - content - length < 4) {
+			result.bytes_needed = content + length + 4;
+			break;
+		}
+
+		const uint8_t *chunk = data + content;
+		if (memcmp(type, "eXIf", 4) == 0˝) {
+			// A TIFF block, as after "Exif\0\0" in a JPEG; some writers keep that prefix
+			if (length >= 6 && memcmp(chunk, EXIF_ID, 6) == 0) {
+				ReadTiffTags(chunk + 6, length - 6, result);
+			} else {
+				ReadTiffTags(chunk, length, result);
+			}
+		} else if (memcmp(type, "iTXt", 4) == 0) {
+			ReadPngXmp(chunk, length, xmp_source_type);
+		} else if (memcmp(type, "caBX", 4) == 0) {
+			// The whole C2PA manifest store, one JUMBF box, in a single chunk
+			if (IsC2paJumbf(chunk, length)) {
+				result.has_c2pa = true;
+				FindC2paSourceType(chunk, length, result.source_type);
+				FindC2paGenerator(chunk, length, generator_info_name, generator_claim_text);
+			}
+		}
+		pos = content + length + 4;
+	}
+
+	// As in a JPEG: the signed C2PA manifest wins over XMP, and claim_generator_info over claim_generator
+	if (result.source_type.empty()) {
+		result.source_type = xmp_source_type;
+	}
 	result.generator = generator_info_name.empty() ? generator_claim_text : generator_info_name;
 	return true;
 }

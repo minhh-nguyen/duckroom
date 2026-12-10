@@ -1,0 +1,37 @@
+# name: test/sql/read_exif_source_type.test
+# description: source_type is the IPTC digital source type, from the C2PA manifest or else from XMP
+# group: [sql]
+
+require duckroom
+
+# Every test image that declares how it was made:
+#   from C2PA: e.jpeg, c2pa_created.jpg, png_c2pa.png
+#   from XMP:  ai_xmp_attribute.jpg (attribute form), ai_xmp_element.jpg (element form),
+#              png_xmp.png (XMP in a PNG iTXt chunk)
+query II
+SELECT filename, source_type FROM read_exif('test/data/**/*') WHERE source_type IS NOT NULL ORDER BY filename;
+----
+test/data/e.jpeg	trainedAlgorithmicMedia
+test/data/metadata/ai_xmp_attribute.jpg	trainedAlgorithmicMedia
+test/data/metadata/ai_xmp_element.jpg	compositeWithTrainedAlgorithmicMedia
+test/data/metadata/c2pa_created.jpg	algorithmicMedia
+test/data/metadata/png_c2pa.png	algorithmicMedia
+test/data/metadata/png_xmp.png	trainedAlgorithmicMedia
+
+# A C2PA manifest does not always state a source type
+query II
+SELECT has_c2pa, source_type FROM read_exif('test/data/metadata/c2pa_edited.jpg');
+----
+true	NULL
+
+# The images that say they were made with AI. Both IPTC values end in "trainedAlgorithmicMedia",
+# once with a capital T (compositeWithTrainedAlgorithmicMedia), so the match ignores case (ILIKE)
+query I
+SELECT filename FROM read_exif('test/data/**/*')
+WHERE source_type ILIKE '%trainedAlgorithmicMedia'
+ORDER BY filename;
+----
+test/data/e.jpeg
+test/data/metadata/ai_xmp_attribute.jpg
+test/data/metadata/ai_xmp_element.jpg
+test/data/metadata/png_xmp.png

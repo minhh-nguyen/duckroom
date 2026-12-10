@@ -1,0 +1,29 @@
+# name: test/sql/read_exif_c2pa.test
+# description: has_c2pa finds a C2PA manifest (APP11 in JPEG, caBX in PNG), and generator names the tool that wrote it
+# group: [sql]
+
+require duckroom
+
+# Every test image with Content Credentials. generator is the first "name" in the manifest's
+# claim_generator_info:
+#   e.jpeg:           an image made with Google's generative AI
+#   c2pa_created.jpg, c2pa_edited.jpg: c2pa-rs test images (c2pa_edited's manifest spans two segments)
+#   png_c2pa.png:     the manifest of c2pa_created.jpg in a PNG caBX chunk
+query III
+SELECT filename, has_c2pa, generator FROM read_exif('test/data/**/*') WHERE has_c2pa ORDER BY filename;
+----
+test/data/e.jpeg	true	Google C2PA Core Generator Library
+test/data/metadata/c2pa_created.jpg	true	make_test_images
+test/data/metadata/c2pa_edited.jpg	true	make_test_images
+test/data/metadata/png_c2pa.png	true	make_test_images
+
+# JPEG and PNG files without a manifest get false and no generator, even when XMP says the
+# image was made with AI (ai_xmp_attribute.jpg)
+query III
+SELECT filename, has_c2pa, generator FROM read_exif('test/data/**/*')
+WHERE filename IN ('test/data/a.jpg', 'test/data/d.png', 'test/data/metadata/ai_xmp_attribute.jpg')
+ORDER BY filename;
+----
+test/data/a.jpg	false	NULL
+test/data/d.png	false	NULL
+test/data/metadata/ai_xmp_attribute.jpg	false	NULL

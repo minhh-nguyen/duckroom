@@ -1,14 +1,14 @@
 # name: test/sql/read_exif_size.test
-# description: read_exif exposes the file size in byte
+# description: size is the file size in bytes
 # group: [sql]
 
 require duckroom
 
-# Different file size of images
-#   a.jpg: 780 byte
-#   b.jpg: 784 byte
-#   c.jpg: 959 byte
-#   no_exif.jpg: 178652 byte
+# The sizes of the JPEG test images
+#   a.jpg: 780 bytes
+#   b.jpg: 784 bytes
+#   c.jpg: 959 bytes
+#   no_exif.jpg: 178652 bytes
 query II
 SELECT filename, size FROM read_exif('test/data/*.jpg') ORDER BY filename;
 ----
@@ -17,7 +17,7 @@ test/data/b.jpg	784
 test/data/c.jpg	959
 test/data/no_exif.jpg	178652
 
-# Filtering on file sizes returns only the size smaller than 900B
+# Filtering on the size returns only the files smaller than 900 bytes
 query I
 SELECT filename FROM read_exif('test/data/*.jpg') WHERE size < 900 ORDER BY filename;
 ----

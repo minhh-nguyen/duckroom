@@ -106,34 +106,40 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 		// Look at the magic bytes first; each format has its own parser after that
 		string format = DetectFormat(buffer.data(), buffer.size());
 
-		JpegMetadata jpeg;
-		if (format == "jpeg") {
-			ReadJpegMetadata(buffer.data(), buffer.size(), jpeg);
-			// A metadata segment ran past what we read: read on (only the missing part) and parse again.
-			// Each pass reads at least twice as much, so a large C2PA manifest needs only a few passes.
-			while (jpeg.bytes_needed > buffer.size() && buffer.size() < file_size && buffer.size() < MAX_READ_BYTES) {
-				idx_t old_size = buffer.size();
-				idx_t new_size = MinValue<idx_t>(MaxValue<idx_t>(jpeg.bytes_needed, old_size * 2), file_size);
-				new_size = MinValue<idx_t>(new_size, MAX_READ_BYTES);
-				buffer.resize(new_size);
-				handle->Read(buffer.data() + old_size, new_size - old_size, old_size);
-				jpeg = JpegMetadata();
-				ReadJpegMetadata(buffer.data(), buffer.size(), jpeg);
+		// Each format has its own parser; both work on the bytes read so far
+		auto parse = [&format](const vector<uint8_t> &bytes, ImageMetadata &metadata) {
+			if (format == "jpeg") {
+				ReadJpegMetadata(bytes.data(), bytes.size(), metadata);
+			} else if (format == "png") {
+				ReadPngMetadata(bytes.data(), bytes.size(), metadata);
 			}
+		};
+		ImageMetadata metadata;
+		parse(buffer, metadata);
+		// A metadata segment or chunk ran past what we read: read on (only the missing part) and parse
+		// again. Each pass reads at least twice as much, so a large C2PA manifest needs only a few passes.
+		while (metadata.bytes_needed > buffer.size() && buffer.size() < file_size && buffer.size() < MAX_READ_BYTES) {
+			idx_t old_size = buffer.size();
+			idx_t new_size = MinValue<idx_t>(MaxValue<idx_t>(metadata.bytes_needed, old_size * 2), file_size);
+			new_size = MinValue<idx_t>(new_size, MAX_READ_BYTES);
+			buffer.resize(new_size);
+			handle->Read(buffer.data() + old_size, new_size - old_size, old_size);
+			metadata = ImageMetadata();
+			parse(buffer, metadata);
 		}
 
 		// Empty text means "not found", which is NULL in SQL
 		auto text_or_null = [](const string &text) {
 			return text.empty() ? Value() : Value(text);
 		};
-		device_col.Append(text_or_null(jpeg.model));
+		device_col.Append(text_or_null(metadata.model));
 		size_col.Append(Value::BIGINT(NumericCast<int64_t>(file_size)));
 		format_col.Append(text_or_null(format));
-		software_col.Append(text_or_null(jpeg.software));
-		// C2PA is only looked for in JPEG files so far, so other files get NULL (unknown), not false
-		c2pa_col.Append(format == "jpeg" ? Value::BOOLEAN(jpeg.has_c2pa) : Value());
-		source_type_col.Append(text_or_null(jpeg.source_type));
-		generator_col.Append(text_or_null(jpeg.generator));
+		software_col.Append(text_or_null(metadata.software));
+		// C2PA is looked for in JPEG and PNG files; other files get NULL (unknown), not false
+		c2pa_col.Append(format.empty() ? Value() : Value::BOOLEAN(metadata.has_c2pa));
+		source_type_col.Append(text_or_null(metadata.source_type));
+		generator_col.Append(text_or_null(metadata.generator));
 
 		state.next_file++;
 		count++;

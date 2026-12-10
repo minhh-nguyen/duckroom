@@ -21,16 +21,16 @@ WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 `read_exif(pattern)` takes a file path or a glob pattern (`*`, `**`, `~` all work) and returns one
 row per matching file:
 
-| Column        | Type      | Meaning                                                                                                                      |
-| ------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `filename`    | `VARCHAR` | path of the file, as matched by the pattern                                                                                  |
-| `device`      | `VARCHAR` | camera model from the EXIF `Model` tag (0x0110), e.g. `iPhone 11`; `NULL` if there is none                                   |
-| `size`        | `BIGINT`  | file size in bytes                                                                                                           |
-| `format`      | `VARCHAR` | `jpeg` or `png`, detected from the file's first bytes; `NULL` for any other file                                             |
-| `software`    | `VARCHAR` | the program that wrote the file, from the EXIF `Software` tag (0x0131), e.g. `Adobe Photoshop 24.1`; `NULL` if there is none |
-| `has_c2pa`    | `BOOLEAN` | `true` when the file carries a C2PA manifest (Content Credentials); `NULL` for non-JPEG files, which are not checked yet     |
-| `source_type` | `VARCHAR` | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`; `NULL` if there is none    |
-| `generator`   | `VARCHAR` | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`; `NULL` without C2PA                        |
+| Column        | Type      | Meaning                                                                                                                           |
+| ------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `filename`    | `VARCHAR` | path of the file, as matched by the pattern                                                                                       |
+| `device`      | `VARCHAR` | camera model from the EXIF `Model` tag (0x0110), e.g. `iPhone 11`; `NULL` if there is none                                        |
+| `size`        | `BIGINT`  | file size in bytes                                                                                                                |
+| `format`      | `VARCHAR` | `jpeg` or `png`, detected from the file's first bytes; `NULL` for any other file                                                  |
+| `software`    | `VARCHAR` | the program that wrote the file, from the EXIF `Software` tag (0x0131), e.g. `Adobe Photoshop 24.1`; `NULL` if there is none      |
+| `has_c2pa`    | `BOOLEAN` | `true` when the file carries a C2PA manifest (Content Credentials); `false` for a JPEG or PNG without one; `NULL` for other files |
+| `source_type` | `VARCHAR` | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`; `NULL` if there is none         |
+| `generator`   | `VARCHAR` | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`; `NULL` without C2PA                             |
 
 The format is detected from the file's contents (its "magic bytes"), not from its name, so a text
 file named `photo.jpg` gets `format = NULL`. A file that is damaged or has no metadata gives `NULL`
@@ -53,7 +53,7 @@ SELECT * FROM read_exif('test/data/*') ORDER BY filename;
 │ test/data/a.jpg       │ iPhone 15    │    780 │ jpeg    │ NULL     │ false    │ NULL                    │ NULL                               │
 │ test/data/b.jpg       │ Canon EOS R6 │    784 │ jpeg    │ NULL     │ false    │ NULL                    │ NULL                               │
 │ test/data/c.jpg       │ iPhone 11    │    959 │ jpeg    │ 17.5.1   │ false    │ NULL                    │ NULL                               │
-│ test/data/d.png       │ NULL         │     80 │ png     │ NULL     │ NULL     │ NULL                    │ NULL                               │
+│ test/data/d.png       │ NULL         │     80 │ png     │ NULL     │ false    │ NULL                    │ NULL                               │
 │ test/data/e.jpeg      │ NULL         │ 929678 │ jpeg    │ NULL     │ true     │ trainedAlgorithmicMedia │ Google C2PA Core Generator Library │
 │ test/data/no_exif.jpg │ NULL         │ 178652 │ jpeg    │ NULL     │ false    │ NULL                    │ NULL                               │
 └───────────────────────┴──────────────┴────────┴─────────┴──────────┴──────────┴─────────────────────────┴────────────────────────────────────┘
@@ -67,7 +67,8 @@ SELECT * FROM read_exif('test/data/*') ORDER BY filename;
 Two standards let a file say where it came from, and `read_exif` reads both:
 
 - **C2PA** ("Content Credentials"): a signed manifest that cameras, editors and AI image
-  generators can embed. In a JPEG it sits in APP11 segments near the start of the file.
+  generators can embed. In a JPEG it sits in APP11 segments near the start of the file; in a PNG,
+  in a `caBX` chunk.
 - **IPTC digital source type**: a short value such as `digitalCapture` (taken with a camera) or
   `trainedAlgorithmicMedia` (made by an AI model). It can appear inside the C2PA manifest or in
   the file's XMP metadata; the C2PA value wins when both are there.
@@ -103,6 +104,30 @@ with `make_test_images`, the c2pa-rs test tool.
 ("Added imperceptible SynthId watermark."). SynthID itself is a watermark hidden in the pixels;
 `read_exif` only sees the manifest's note about it.
 
+PNG files carry the same metadata in chunks: EXIF in `eXIf`, XMP in an `iTXt` chunk, and C2PA in
+`caBX`. With the PNG files in `test/data/metadata/`:
+
+```sql
+SELECT filename, device, software, has_c2pa, source_type, generator
+FROM read_exif('test/data/metadata/*.png') ORDER BY filename;
+```
+
+```
+┌────────────────────────────────────────────┬──────────────┬──────────────┬──────────┬─────────────────────────┬──────────────────┐
+│                  filename                  │    device    │   software   │ has_c2pa │       source_type       │    generator     │
+│                  varchar                   │   varchar    │   varchar    │ boolean  │         varchar         │     varchar      │
+├────────────────────────────────────────────┼──────────────┼──────────────┼──────────┼─────────────────────────┼──────────────────┤
+│ test/data/metadata/png_c2pa.png            │ NULL         │ NULL         │ true     │ algorithmicMedia        │ make_test_images │
+│ test/data/metadata/png_exif.png            │ PNG Cam      │ PNG Tool 1.0 │ false    │ NULL                    │ NULL             │
+│ test/data/metadata/png_exif_after_idat.png │ NULL         │ NULL         │ false    │ NULL                    │ NULL             │
+│ test/data/metadata/png_late_exif.png       │ Late PNG Cam │ NULL         │ false    │ NULL                    │ NULL             │
+│ test/data/metadata/png_xmp.png             │ Prefixed Cam │ NULL         │ false    │ trainedAlgorithmicMedia │ NULL             │
+└────────────────────────────────────────────┴──────────────┴──────────────┴──────────┴─────────────────────────┴──────────────────┘
+```
+
+`png_exif_after_idat.png` keeps its EXIF after the image data, which is not read (see
+[Limitations](#limitations)).
+
 To find files that declare AI, match the end of the value and ignore case, because one IPTC value
 is `compositeWithTrainedAlgorithmicMedia` (capital T):
 
@@ -118,7 +143,7 @@ SELECT generator, count(*) AS n FROM read_exif('~/Downloads/**/*') WHERE has_c2p
 >
 > - The C2PA **signature is not checked**, so a manifest could be forged or belong to another file.
 > - A missing label proves nothing: metadata is easy to remove, and most images carry none.
-> - `has_c2pa` is checked in JPEG files only so far; other formats get `NULL`.
+> - `has_c2pa` is checked in JPEG and PNG files only so far; other formats get `NULL`.
 > - `source_type` and `generator` are found by looking for their fields in the manifest, not by
 >   decoding the whole manifest. A value split across two APP11 segments is missed.
 > - `generator` is the tool that **wrote the manifest**, often a signing library, not necessarily
@@ -126,14 +151,16 @@ SELECT generator, count(*) AS n FROM read_exif('~/Downloads/**/*') WHERE has_c2p
 
 ## Limitations
 
-- **Formats:** JPEG and PNG are recognized, but only JPEG metadata is read. PNG files get every
-  metadata column `NULL` (and `has_c2pa = NULL`), even when they carry EXIF, XMP or C2PA, which
-  many AI-generated PNGs do. WebP, HEIC and others are not recognized yet (`format = NULL`).
+- **Formats:** JPEG and PNG are read. WebP, HEIC and others are not recognized yet
+  (`format = NULL`, every metadata column `NULL`).
+- **PNG:** only the chunks before the image data (the first `IDAT` chunk) are read, so an `eXIf`
+  chunk written after the image is not seen. Compressed text chunks (`zTXt`, compressed `iTXt`)
+  are skipped, so XMP stored compressed is not read.
 - **Fields:** camera model, software and provenance labels only. There is no make, date, GPS, or
   image dimensions yet.
-- **Reads only the start of each file:** the first 64 KB, and, for JPEG, more only when a metadata
-  segment continues past it (large C2PA manifests often do), up to 4 MB. Metadata stored after the
-  start of the image data is not seen.
+- **Reads only the start of each file:** the first 64 KB, and more only when a metadata segment
+  (JPEG) or chunk (PNG) continues past it (large C2PA manifests often do), up to 4 MB. Metadata
+  stored after the start of the image data is not seen.
 - Files are read one after another on a single thread, and the metadata is parsed even when a
   query selects only `filename` or `size`.
 
@@ -260,6 +287,9 @@ Things to know:
 - **iPhones save HEIC by default, not JPEG.** HEIC is not supported yet, so those photos show
   `format = NULL`. Photos exported or shared as JPEG, or taken with _Settings → Camera → Formats →
   Most Compatible_, do work.
+- `*` also matches hidden files, such as the `.DS_Store` file that macOS Finder writes into every
+  folder it opens. They get a row with `format = NULL`; add `WHERE format IS NOT NULL` to keep
+  only images.
 - macOS may block the terminal from reading some folders, such as the Photos library. If you get
   a permission error, allow your terminal app under _System Settings → Privacy & Security_.
 
@@ -279,26 +309,27 @@ Run a single test file:
 make test T=test/sql/read_exif_device.test
 ```
 
-| Test                        | What it checks                                                                                               |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `basic_query.test`          | one row per matching file                                                                                    |
-| `read_exif_device.test`     | camera model from EXIF; `NULL` for a JPEG without EXIF                                                       |
-| `read_exif_size.test`       | file size, and filtering on it                                                                               |
-| `read_exif_format.test`     | JPEG/PNG detection; a text file named `.jpg` gives `NULL`                                                    |
-| `read_exif_provenance.test` | software, C2PA, source type and generator, including a real Google AI image; metadata that starts past 64 KB |
-| `read_exif_many_files.test` | 3,000 files, more than one output batch of 2,048 rows                                                        |
+| Test                         | What it checks                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `read_exif_files.test`       | one row per matching file, `**` subfolders, the error when nothing matches, 3,000 files (two output batches) |
+| `read_exif_format.test`      | JPEG/PNG detection from the first bytes; a text file named `.jpg` gets `NULL` in every column                |
+| `read_exif_size.test`        | file size, and filtering on it                                                                               |
+| `read_exif_device.test`      | camera model from JPEG and PNG EXIF, including EXIF past 64 KB; EXIF after PNG image data is not read        |
+| `read_exif_software.test`    | the EXIF Software tag in JPEG and PNG                                                                        |
+| `read_exif_c2pa.test`        | `has_c2pa` and `generator` for JPEG (APP11) and PNG (`caBX`), including a real Google AI image               |
+| `read_exif_source_type.test` | source type from C2PA and from XMP (JPEG and PNG), and finding AI images with `ILIKE`                        |
 
 Temporary test files go to `/tmp/duckroom-unittest`; set `DUCKDB_TEST_TEMP_DIR_ROOT` to change that.
 
 ## Project layout
 
-| Path                         | Contents                                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `src/read_exif.cpp`          | the `read_exif` table function: globbing, reading files, output rows                                         |
-| `src/exif_parser.cpp`        | format detection and the JPEG metadata parser (EXIF, XMP, C2PA); works on a byte buffer, no file or SQL code |
-| `src/duckroom_extension.cpp` | extension entry point; registers the functions                                                               |
-| `test/sql/`, `test/data/`    | SQL tests and test images                                                                                    |
-| `docs/`                      | the original DuckDB extension template documentation                                                         |
+| Path                         | Contents                                                                                                              |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `src/read_exif.cpp`          | the `read_exif` table function: globbing, reading files, output rows                                                  |
+| `src/exif_parser.cpp`        | format detection and the JPEG and PNG metadata parsers (EXIF, XMP, C2PA); works on a byte buffer, no file or SQL code |
+| `src/duckroom_extension.cpp` | extension entry point; registers the functions                                                                        |
+| `test/sql/`, `test/data/`    | SQL tests and test images                                                                                             |
+| `docs/`                      | the original DuckDB extension template documentation                                                                  |
 
 ## License
 

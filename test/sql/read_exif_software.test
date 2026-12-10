@@ -1,0 +1,19 @@
+# name: test/sql/read_exif_software.test
+# description: software is the EXIF Software tag, read from JPEG and PNG files
+# group: [sql]
+
+require duckroom
+
+# Every test image that names the program that wrote it; all others have no Software tag
+query II
+SELECT filename, software FROM read_exif('test/data/**/*') WHERE software IS NOT NULL ORDER BY filename;
+----
+test/data/c.jpg	17.5.1
+test/data/metadata/ai_xmp_attribute.jpg	Image Generator 1.0
+test/data/metadata/png_exif.png	PNG Tool 1.0
+
+# A photo with EXIF but no Software tag
+query I
+SELECT software FROM read_exif('test/data/a.jpg');
+----
+NULL
