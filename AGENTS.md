@@ -4,20 +4,6 @@ DuckDB C++ extension. Repo is `duckroom`; the built extension is still named `wa
 Target feature: query image metadata from SQL, e.g.
 `SELECT * FROM read_exif('~/Pictures/**/*.jpg') WHERE camera = 'iPhone 15';`
 
-## Current state
-
-- `read_exif` does **not** exist yet. `src/waddle_extension.cpp` only registers the template
-  placeholders `waddle(varchar)` and `waddle_openssl_version(varchar)`.
-- Repo name (`duckroom`) and extension name (`waddle`) differ. Renaming touches more than the
-  directory: `TARGET_NAME` in `CMakeLists.txt`, `EXT_NAME` in `Makefile`, `extension_config.cmake`,
-  `extension_name` in `.github/workflows/MainDistributionPipeline.yml`,
-  `DUCKDB_CPP_EXTENSION_ENTRY(waddle, ...)`, `WaddleExtension`, and the source/test filenames.
-- `scripts/bootstrap-template.py` is a one-shot template bootstrap: it copies
-  `docs/NEXT_README.md` to `README.md` and deletes docs/workflows. Review before running; edit
-  rename targets manually.
-- `docs/README.md` and `docs/NEXT_README.md` are stale upstream template text (they mention
-  "Quack"). Trust the code and this file over them.
-
 ## Setup
 
 - Submodules `duckdb/` and `extension-ci-tools/` are required and may be empty: run
