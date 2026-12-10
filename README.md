@@ -1,9 +1,15 @@
 # duckroom
 
 A DuckDB extension that lets you query image metadata with SQL, straight from a folder of files:
+which camera took a photo, which program last wrote it, and whether the file says it was made
+with AI or carries Content Credentials (C2PA).
 
 ```sql
 SELECT filename, device FROM read_exif('~/Pictures/**/*.jpg') WHERE device = 'iPhone 11';
+
+-- Which images in my downloads declare that they were made with AI?
+SELECT filename, source_type FROM read_exif('~/Downloads/**/*')
+WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 ```
 
 The repository is called `duckroom`; the extension itself is still named `waddle` (the name it got
@@ -24,6 +30,9 @@ row per matching file:
 | `device`   | `VARCHAR` | camera model from the EXIF `Model` tag (0x0110), e.g. `iPhone 11`; `NULL` if there is none |
 | `size`     | `BIGINT`  | file size in bytes                                                                         |
 | `format`   | `VARCHAR` | `jpeg` or `png`, detected from the file's first bytes; `NULL` for any other file           |
+| `software` | `VARCHAR` | the program that wrote the file, from the EXIF `Software` tag (0x0131), e.g. `Adobe Photoshop 24.1`; `NULL` if there is none |
+| `has_c2pa` | `BOOLEAN` | `true` when the file carries a C2PA manifest (Content Credentials); `NULL` for non-JPEG files, which are not checked yet |
+| `source_type` | `VARCHAR` | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`; `NULL` if there is none |
 
 The format is detected from the file's contents (its "magic bytes"), not from its name, so a text
 file named `photo.jpg` gets `format = NULL`. A file that is damaged or has no metadata gives `NULL`
@@ -38,20 +47,66 @@ SELECT * FROM read_exif('test/data/*') ORDER BY filename;
 ```
 
 ```
-┌───────────────────────┬──────────────┬────────┬─────────┐
-│       filename        │    device    │  size  │ format  │
-│        varchar        │   varchar    │ int64  │ varchar │
-├───────────────────────┼──────────────┼────────┼─────────┤
-│ test/data/a.jpg       │ iPhone 15    │    780 │ jpeg    │
-│ test/data/b.jpg       │ Canon EOS R6 │    784 │ jpeg    │
-│ test/data/c.jpg       │ iPhone 11    │    959 │ jpeg    │
-│ test/data/d.png       │ NULL         │     80 │ png     │
-│ test/data/no_exif.jpg │ NULL         │ 178652 │ jpeg    │
-└───────────────────────┴──────────────┴────────┴─────────┘
+┌───────────────────────┬──────────────┬────────┬─────────┬──────────┬──────────┬─────────────┐
+│       filename        │    device    │  size  │ format  │ software │ has_c2pa │ source_type │
+│        varchar        │   varchar    │ int64  │ varchar │ varchar  │ boolean  │   varchar   │
+├───────────────────────┼──────────────┼────────┼─────────┼──────────┼──────────┼─────────────┤
+│ test/data/a.jpg       │ iPhone 15    │    780 │ jpeg    │ NULL     │ false    │ NULL        │
+│ test/data/b.jpg       │ Canon EOS R6 │    784 │ jpeg    │ NULL     │ false    │ NULL        │
+│ test/data/c.jpg       │ iPhone 11    │    959 │ jpeg    │ 17.5.1   │ false    │ NULL        │
+│ test/data/d.png       │ NULL         │     80 │ png     │ NULL     │ NULL     │ NULL        │
+│ test/data/no_exif.jpg │ NULL         │ 178652 │ jpeg    │ NULL     │ false    │ NULL        │
+└───────────────────────┴──────────────┴────────┴─────────┴──────────┴──────────┴─────────────┘
 ```
 
 `no_exif.jpg` is a photo downloaded from the web, where the EXIF data was removed, so its device is
 `NULL`.
+
+## Provenance: AI labels and Content Credentials
+
+Two standards let a file say where it came from, and `read_exif` reads both:
+
+- **C2PA** ("Content Credentials"): a signed manifest that cameras, editors and AI image
+  generators can embed. In a JPEG it sits in APP11 segments near the start of the file.
+- **IPTC digital source type**: a short value such as `digitalCapture` (taken with a camera) or
+  `trainedAlgorithmicMedia` (made by an AI model). It can appear inside the C2PA manifest or in
+  the file's XMP metadata; the C2PA value wins when both are there.
+
+With the files in `test/data/metadata/`:
+
+```sql
+SELECT filename, software, has_c2pa, source_type
+FROM read_exif('test/data/metadata/*.jpg') ORDER BY filename;
+```
+
+```
+┌─────────────────────────────────────────┬─────────────────────┬──────────┬──────────────────────────────────────┐
+│                filename                 │      software       │ has_c2pa │             source_type              │
+│                 varchar                 │       varchar       │ boolean  │               varchar                │
+├─────────────────────────────────────────┼─────────────────────┼──────────┼──────────────────────────────────────┤
+│ test/data/metadata/ai_xmp_attribute.jpg │ Image Generator 1.0 │ false    │ trainedAlgorithmicMedia              │
+│ test/data/metadata/ai_xmp_element.jpg   │ NULL                │ false    │ compositeWithTrainedAlgorithmicMedia │
+│ test/data/metadata/c2pa_created.jpg     │ NULL                │ true     │ algorithmicMedia                     │
+│ test/data/metadata/c2pa_edited.jpg      │ NULL                │ true     │ NULL                                 │
+│ test/data/metadata/late_exif.jpg        │ NULL                │ false    │ NULL                                 │
+└─────────────────────────────────────────┴─────────────────────┴──────────┴──────────────────────────────────────┘
+```
+
+To find files that declare AI, match the end of the value and ignore case, because one IPTC value
+is `compositeWithTrainedAlgorithmicMedia` (capital T):
+
+```sql
+SELECT filename FROM read_exif('~/Downloads/**/*') WHERE source_type ILIKE '%trainedAlgorithmicMedia';
+```
+
+> [!IMPORTANT]
+> These columns report what the file **says** about itself. They are labels, not detection:
+>
+> - The C2PA **signature is not checked**, so a manifest could be forged or belong to another file.
+> - A missing label proves nothing: metadata is easy to remove, and most images carry none.
+> - `has_c2pa` is checked in JPEG files only so far; other formats get `NULL`.
+> - `source_type` is found by looking for the `digitalSourceType` field in the manifest, not by
+>   decoding the whole manifest. A value split across two APP11 segments is missed.
 
 Other queries:
 
@@ -68,9 +123,11 @@ WHERE device LIKE 'iPhone%' AND size > 5 * 1024 * 1024;
 
 - **Formats:** JPEG and PNG are recognized. `device` is read only from JPEG files; PNG files almost
   never carry EXIF, so their `device` is `NULL`. WebP, HEIC and others are not supported yet.
-- **Fields:** only the camera model is extracted. There is no make, date, GPS, or image size yet.
-- **Only the first 64 KB** of each file is read. EXIF normally sits at the start of a JPEG, but a
-  file whose metadata lies further in gets `device = NULL`.
+- **Fields:** camera model, software and provenance labels only. There is no make, date, GPS, or
+  image size yet.
+- **Reads only the start of each file:** the first 64 KB, and more only when a metadata segment
+  continues past it (large C2PA manifests often do), up to 4 MB. Metadata stored after the image
+  data, such as EXIF in most PNG files, is not seen.
 - Files are read one after another on a single thread.
 
 ## Building
@@ -215,6 +272,7 @@ make test T=test/sql/read_exif_device.test
 | `read_exif_device.test`     | camera model from EXIF; `NULL` for a JPEG without EXIF    |
 | `read_exif_size.test`       | file size, and filtering on it                            |
 | `read_exif_format.test`     | JPEG/PNG detection; a text file named `.jpg` gives `NULL` |
+| `read_exif_provenance.test` | software, C2PA and source type; metadata that starts past 64 KB |
 | `read_exif_many_files.test` | 3,000 files, more than one output batch of 2,048 rows     |
 | `waddle.test`               | the template's example functions                          |
 

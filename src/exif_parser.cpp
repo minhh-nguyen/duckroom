@@ -52,12 +52,43 @@ static uint32_t ReadU32(const uint8_t *data, idx_t offset, bool little_endian) {
 	return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
 }
 
-// Looks for the Model tag in a TIFF block (the part of the EXIF segment after "Exif\0\0").
-// Every offset inside the block is counted from its first byte, so `tiff` is offset 0.
-static bool ReadModelFromTiff(const uint8_t *tiff, idx_t size, string &model) {
+// Reads an ASCII (type 2) value of an IFD entry into `out`. Returns false when the value is
+// missing, runs past the data, or is not valid text.
+static bool ReadAsciiEntry(const uint8_t *tiff, idx_t size, idx_t entry, bool little_endian, string &out) {
+	uint16_t type = ReadU16(tiff, entry + 2, little_endian);
+	idx_t length = ReadU32(tiff, entry + 4, little_endian);
+	if (type != 2 || length == 0) {
+		return false;
+	}
+	// Text of 4 bytes or less sits inside the entry; longer text sits at the given offset
+	idx_t value_offset = entry + 8;
+	if (length > 4) {
+		value_offset = ReadU32(tiff, entry + 8, little_endian);
+	}
+	// Written as a subtraction so a huge `length` cannot overflow the sum
+	if (value_offset > size || length > size - value_offset) {
+		return false;
+	}
+	// The text ends with a 0 byte; some cameras also pad it with spaces
+	const char *text = reinterpret_cast<const char *>(tiff + value_offset);
+	while (length > 0 && (text[length - 1] == '\0' || text[length - 1] == ' ')) {
+		length--;
+	}
+	// A damaged file can hold bytes that are not valid text; DuckDB rejects those in a VARCHAR,
+	// which would fail the whole query, so treat them as missing instead
+	if (length == 0 || !Utf8Proc::IsValid(text, length)) {
+		return false;
+	}
+	out = string(text, length);
+	return true;
+}
+
+// Reads the Model (0x0110) and Software (0x0131) tags from a TIFF block (the part of the EXIF
+// segment after "Exif\0\0"). Every offset inside the block is counted from its first byte.
+static void ReadTiffTags(const uint8_t *tiff, idx_t size, JpegMetadata &result) {
 	// TIFF header: byte order (2) + the number 42 (2) + offset of IFD0 (4)
 	if (size < 8) {
-		return false;
+		return;
 	}
 	bool little_endian;
 	if (tiff[0] == 'I' && tiff[1] == 'I') {
@@ -65,16 +96,16 @@ static bool ReadModelFromTiff(const uint8_t *tiff, idx_t size, string &model) {
 	} else if (tiff[0] == 'M' && tiff[1] == 'M') {
 		little_endian = false;
 	} else {
-		return false;
+		return;
 	}
 	if (ReadU16(tiff, 2, little_endian) != 42) {
-		return false;
+		return;
 	}
 
 	// IFD0 starts with the number of entries (2 bytes), then 12 bytes per entry
 	idx_t ifd0 = ReadU32(tiff, 4, little_endian);
 	if (ifd0 > size || size - ifd0 < 2) {
-		return false;
+		return;
 	}
 	idx_t entry_count = ReadU16(tiff, ifd0, little_endian);
 
@@ -82,54 +113,136 @@ static bool ReadModelFromTiff(const uint8_t *tiff, idx_t size, string &model) {
 		// Entry layout: tag (2), type (2), count (4), value or offset of the value (4)
 		idx_t entry = ifd0 + 2 + i * 12;
 		if (entry + 12 > size) {
-			return false; // the IFD runs past the end of the data
+			return; // the IFD runs past the end of the data
 		}
 		uint16_t tag = ReadU16(tiff, entry, little_endian);
-		if (tag != 0x0110) {
-			continue; // not the Model tag
+		if (tag == 0x0110) {
+			ReadAsciiEntry(tiff, size, entry, little_endian, result.model);
+		} else if (tag == 0x0131) {
+			ReadAsciiEntry(tiff, size, entry, little_endian, result.software);
 		}
-		uint16_t type = ReadU16(tiff, entry + 2, little_endian);
-		idx_t length = ReadU32(tiff, entry + 4, little_endian);
-		if (type != 2 || length == 0) {
-			return false; // Model must be ASCII text (type 2)
-		}
-		// Text of 4 bytes or less sits inside the entry; longer text sits at the given offset
-		idx_t value_offset = entry + 8;
-		if (length > 4) {
-			value_offset = ReadU32(tiff, entry + 8, little_endian);
-		}
-		// Written as a subtraction so a huge `length` cannot overflow the sum
-		if (value_offset > size || length > size - value_offset) {
-			return false;
-		}
-		// The text ends with a 0 byte; some cameras also pad it with spaces
-		const char *text = reinterpret_cast<const char *>(tiff + value_offset);
-		while (length > 0 && (text[length - 1] == '\0' || text[length - 1] == ' ')) {
-			length--;
-		}
-		// A damaged file can hold bytes that are not valid text; DuckDB rejects those in a VARCHAR,
-		// which would fail the whole query, so treat them as "no model" instead
-		if (length == 0 || !Utf8Proc::IsValid(text, length)) {
-			return false;
-		}
-		model = string(text, length);
-		return true;
 	}
-	return false; // IFD0 has no Model tag
 }
 
-bool ReadExifModel(const uint8_t *data, idx_t size, string &model) {
+// IPTC source type values are URLs such as
+// http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia; keep the last part.
+static string ShortSourceType(const char *text, idx_t length) {
+	idx_t start = 0;
+	for (idx_t i = 0; i < length; i++) {
+		if (text[i] == '/') {
+			start = i + 1;
+		}
+	}
+	return string(text + start, length - start);
+}
+
+// Sets `out` to a valid, non-empty source type taken from text[0, length); returns false otherwise.
+static bool SetSourceType(const char *text, idx_t length, string &out) {
+	if (length == 0 || !Utf8Proc::IsValid(text, length)) {
+		return false;
+	}
+	string value = ShortSourceType(text, length);
+	if (value.empty()) {
+		return false;
+	}
+	out = value;
+	return true;
+}
+
+// Looks for the C2PA "digitalSourceType" field in a piece of a C2PA manifest.
+// The manifest is CBOR: the key is a 17-byte text string (header byte 0x71), and the value is a
+// text string whose header holds its length (0x60 + n for n < 24, 0x78 n, or 0x79 n n).
+// The last match wins: the active manifest comes after the manifests of earlier versions.
+static void FindC2paSourceType(const uint8_t *data, idx_t size, string &out) {
+	static const char KEY[] = "\x71"
+	                          "digitalSourceType";
+	const idx_t key_length = sizeof(KEY) - 1;
+	for (idx_t pos = 0; pos + key_length < size; pos++) {
+		if (memcmp(data + pos, KEY, key_length) != 0) {
+			continue;
+		}
+		idx_t header = pos + key_length;
+		uint8_t first = data[header];
+		idx_t length;
+		idx_t value;
+		if (first >= 0x60 && first < 0x78) {
+			length = first - 0x60;
+			value = header + 1;
+		} else if (first == 0x78 && header + 2 <= size) {
+			length = data[header + 1];
+			value = header + 2;
+		} else if (first == 0x79 && header + 3 <= size) {
+			length = ReadU16BE(data, header + 1);
+			value = header + 3;
+		} else {
+			continue;
+		}
+		if (value > size || length > size - value) {
+			continue;
+		}
+		SetSourceType(reinterpret_cast<const char *>(data + value), length, out);
+	}
+}
+
+// Looks for IPTC DigitalSourceType in an XMP packet (XML text). It is written either as an
+// attribute, Iptc4xmpExt:DigitalSourceType="...", or as an element, <Iptc4xmpExt:DigitalSourceType>...<.
+static void FindXmpSourceType(const uint8_t *data, idx_t size, string &out) {
+	static const char KEY[] = "DigitalSourceType";
+	const idx_t key_length = sizeof(KEY) - 1;
+	for (idx_t pos = 0; pos + key_length + 1 < size; pos++) {
+		if (memcmp(data + pos, KEY, key_length) != 0) {
+			continue;
+		}
+		idx_t value = pos + key_length;
+		char end_char;
+		if (data[value] == '=' && value + 1 < size && data[value + 1] == '"') {
+			value += 2;
+			end_char = '"';
+		} else if (data[value] == '>') {
+			value += 1;
+			end_char = '<';
+		} else {
+			continue; // for example the closing tag </Iptc4xmpExt:DigitalSourceType>
+		}
+		idx_t end = value;
+		while (end < size && data[end] != end_char) {
+			end++;
+		}
+		if (end == size) {
+			return; // the value runs past the data
+		}
+		if (SetSourceType(reinterpret_cast<const char *>(data + value), end - value, out)) {
+			return;
+		}
+	}
+}
+
+// Checks whether an APP11 segment holds the start of a C2PA manifest store. The content is a
+// JPEG XT box: "JP" (2), box instance (2), sequence number (4), then a JUMBF superbox: length (4),
+// "jumb" (4), and its description box: length (4), "jumd" (4), and a type id that starts with "c2pa".
+static bool IsC2paStart(const uint8_t *content, idx_t length) {
+	return length >= 28 && content[0] == 'J' && content[1] == 'P' && memcmp(content + 12, "jumb", 4) == 0 &&
+	       memcmp(content + 20, "jumd", 4) == 0 && memcmp(content + 24, "c2pa", 4) == 0;
+}
+
+bool ReadJpegMetadata(const uint8_t *data, idx_t size, JpegMetadata &result) {
 	// A JPEG starts with FF D8 (Start Of Image)
 	if (size < 2 || data[0] != 0xFF || data[1] != 0xD8) {
 		return false;
 	}
+
+	static const char EXIF_ID[6] = {'E', 'x', 'i', 'f', '\0', '\0'};
+	static const char XMP_ID[] = "http://ns.adobe.com/xap/1.0/";
+	const idx_t xmp_id_length = sizeof(XMP_ID); // including the 0 byte that ends it
+	bool in_c2pa = false;                       // true after the first segment of a C2PA store
+	string xmp_source_type;
 
 	// After FF D8 comes a list of segments: FF, marker (1 byte), length (2 bytes), content.
 	// The length counts itself but not the FF and marker bytes.
 	idx_t pos = 2;
 	while (pos + 4 <= size) {
 		if (data[pos] != 0xFF) {
-			return false; // not at the start of a segment: the file is damaged
+			break; // not at the start of a segment: the file is damaged
 		}
 		uint8_t marker = data[pos + 1];
 		if (marker == 0xFF) {
@@ -137,7 +250,7 @@ bool ReadExifModel(const uint8_t *data, idx_t size, string &model) {
 			continue;
 		}
 		if (marker == 0xDA || marker == 0xD9) {
-			return false; // image data (SOS) or end of image (EOI): metadata comes before these
+			break; // image data (SOS) or end of image (EOI): metadata comes before these
 		}
 		if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
 			pos += 2; // markers without a length field
@@ -146,25 +259,48 @@ bool ReadExifModel(const uint8_t *data, idx_t size, string &model) {
 
 		idx_t length = ReadU16BE(data, pos + 2);
 		if (length < 2) {
-			return false;
+			break;
 		}
 		idx_t content = pos + 4;
 		idx_t segment_end = pos + 2 + length;
+		// The segment may end past our buffer: tell the caller how much to read, and use what we have
+		bool truncated = segment_end > size;
+		idx_t content_end = truncated ? size : segment_end;
+		idx_t content_length = content_end - content;
 
-		// APP1 (FF E1) holds EXIF when its content starts with "Exif\0\0".
-		// Another APP1 (for example XMP) can come first, so keep looking if this one is not EXIF.
-		static const char EXIF_ID[6] = {'E', 'x', 'i', 'f', '\0', '\0'};
-		if (marker == 0xE1 && content + 6 <= size && memcmp(data + content, EXIF_ID, 6) == 0) {
-			// The segment may end past our buffer; parse only the bytes we have
-			idx_t tiff_start = content + 6;
-			idx_t tiff_end = MinValue<idx_t>(segment_end, size);
-			if (tiff_end > tiff_start && ReadModelFromTiff(data + tiff_start, tiff_end - tiff_start, model)) {
-				return true;
+		if (marker == 0xE1 && content_length >= 6 && memcmp(data + content, EXIF_ID, 6) == 0) {
+			// APP1 with "Exif\0\0": a TIFF block with the camera tags
+			if (result.model.empty() && result.software.empty()) {
+				ReadTiffTags(data + content + 6, content_length - 6, result);
 			}
+		} else if (marker == 0xE1 && content_length >= xmp_id_length &&
+		           memcmp(data + content, XMP_ID, xmp_id_length) == 0) {
+			// APP1 with the XMP namespace: an XML packet
+			FindXmpSourceType(data + content + xmp_id_length, content_length - xmp_id_length, xmp_source_type);
+		} else if (marker == 0xEB && content_length >= 2 && data[content] == 'J' && data[content + 1] == 'P') {
+			// APP11 with "JP": a piece of a JUMBF box; C2PA stores its manifests this way
+			if (IsC2paStart(data + content, content_length)) {
+				result.has_c2pa = true;
+				in_c2pa = true;
+			}
+			if (in_c2pa) {
+				// A field split across two segments is missed; see FindC2paSourceType
+				FindC2paSourceType(data + content, content_length, result.source_type);
+			}
+		}
+
+		if (truncated) {
+			result.bytes_needed = segment_end;
+			break;
 		}
 		pos = segment_end;
 	}
-	return false; // no EXIF segment with a Model tag in the bytes we read
+
+	// The signed C2PA manifest is the stronger claim, so XMP only fills in when C2PA has none
+	if (result.source_type.empty()) {
+		result.source_type = xmp_source_type;
+	}
+	return true;
 }
 
 } // namespace duckdb

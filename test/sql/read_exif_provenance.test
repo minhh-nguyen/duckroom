@@ -1,0 +1,54 @@
+# name: test/sql/read_exif_provenance.test
+# description: read_exif exposes software, has_c2pa and source_type, and reads past 64 KB when metadata continues
+# group: [sql]
+
+require waddle
+
+# The images in test/data/metadata/ (see SOURCES.md there):
+#   ai_xmp_attribute.jpg: XMP DigitalSourceType as an attribute, EXIF Software
+#   ai_xmp_element.jpg:   XMP DigitalSourceType as an element
+#   c2pa_created.jpg:     C2PA manifest with source type algorithmicMedia
+#   c2pa_edited.jpg:      C2PA manifest split over two APP11 segments, no source type
+#   late_exif.jpg:        the EXIF Model starts past the first 64 KB of the file
+query IIIII
+SELECT filename, device, software, has_c2pa, source_type
+FROM read_exif('test/data/metadata/*.jpg')
+ORDER BY filename;
+----
+test/data/metadata/ai_xmp_attribute.jpg	NULL	Image Generator 1.0	false	trainedAlgorithmicMedia
+test/data/metadata/ai_xmp_element.jpg	NULL	NULL	false	compositeWithTrainedAlgorithmicMedia
+test/data/metadata/c2pa_created.jpg	NULL	NULL	true	algorithmicMedia
+test/data/metadata/c2pa_edited.jpg	NULL	NULL	true	NULL
+test/data/metadata/late_exif.jpg	Late Header Cam	NULL	false	NULL
+
+# The images that say they were made with AI. Both IPTC values end in "trainedAlgorithmicMedia",
+# once with a capital T (compositeWithTrainedAlgorithmicMedia), so the match ignores case (ILIKE)
+query I
+SELECT filename FROM read_exif('test/data/metadata/*.jpg')
+WHERE source_type ILIKE '%trainedAlgorithmicMedia'
+ORDER BY filename;
+----
+test/data/metadata/ai_xmp_attribute.jpg
+test/data/metadata/ai_xmp_element.jpg
+
+# Only the files with Content Credentials
+query I
+SELECT filename FROM read_exif('test/data/metadata/*.jpg') WHERE has_c2pa ORDER BY filename;
+----
+test/data/metadata/c2pa_created.jpg
+test/data/metadata/c2pa_edited.jpg
+
+# Plain camera files: no C2PA (false), and software only where EXIF has it
+query III
+SELECT filename, software, has_c2pa FROM read_exif('test/data/*.jpg') ORDER BY filename;
+----
+test/data/a.jpg	NULL	false
+test/data/b.jpg	NULL	false
+test/data/c.jpg	17.5.1	false
+test/data/no_exif.jpg	NULL	false
+
+# C2PA is only looked for in JPEG files so far, so a PNG gets NULL (unknown), not false
+query II
+SELECT format, has_c2pa FROM read_exif('test/data/d.png');
+----
+png	NULL

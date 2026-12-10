@@ -9,6 +9,12 @@
 
 namespace duckdb {
 
+// Most JPEG metadata sits in the first 64 KB, so that is what we read first.
+static constexpr idx_t FIRST_READ_BYTES = idx_t(64) * 1024;
+// Metadata segments that continue past the first read (C2PA manifests often do) are read up to
+// this size; a file whose metadata is larger keeps what fits.
+static constexpr idx_t MAX_READ_BYTES = idx_t(4) * 1024 * 1024;
+
 // What bind finds out, once per query. Read-only after bind.
 struct ReadExifBindData : public TableFunctionData {
 	vector<OpenFileInfo> file_infos;
@@ -37,9 +43,21 @@ static unique_ptr<FunctionData> ReadExifBind(ClientContext &context, TableFuncti
 	string format_column = "format"; // e.g. jpeg, png; NULL when the file is not a known image
 	names.emplace_back(format_column);
 
+	string software_column = "software"; // the program that wrote the file, e.g. Adobe Photoshop
+	names.emplace_back(software_column);
+
+	string c2pa_column = "has_c2pa"; // true when the file carries C2PA Content Credentials
+	names.emplace_back(c2pa_column);
+
+	string source_type_column = "source_type"; // IPTC digital source type, e.g. trainedAlgorithmicMedia
+	names.emplace_back(source_type_column);
+
 	return_types.push_back(LogicalType::VARCHAR);
 	return_types.push_back(LogicalType::VARCHAR);
 	return_types.push_back(LogicalType::BIGINT);
+	return_types.push_back(LogicalType::VARCHAR);
+	return_types.push_back(LogicalType::VARCHAR);
+	return_types.push_back(LogicalType::BOOLEAN);
 	return_types.push_back(LogicalType::VARCHAR);
 
 	auto result = make_uniq<ReadExifBindData>();
@@ -65,6 +83,9 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 	auto &device_col = output.data[1];
 	auto &size_col = output.data[2];
 	auto &format_col = output.data[3];
+	auto &software_col = output.data[4];
+	auto &c2pa_col = output.data[5];
+	auto &source_type_col = output.data[6];
 	while (state.next_file < bind_data.file_infos.size() && count < STANDARD_VECTOR_SIZE) {
 		auto &file = bind_data.file_infos[state.next_file];
 		filename_col.Append(Value(file.path));
@@ -73,22 +94,40 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 		auto handle = fs.OpenFile(file, FileFlags::FILE_FLAGS_READ);
 		idx_t file_size = handle->GetFileSize();
 
-		idx_t bytes_to_read = MinValue<idx_t>(file_size, 65536);
+		idx_t bytes_to_read = MinValue<idx_t>(file_size, FIRST_READ_BYTES);
 		vector<uint8_t> buffer(bytes_to_read);
 		handle->Read(buffer.data(), bytes_to_read, 0);
 
 		// Look at the magic bytes first; each format has its own parser after that
 		string format = DetectFormat(buffer.data(), buffer.size());
 
-		// The device is NULL when the file is not a JPEG or has no EXIF Model tag
-		string model;
-		if (format == "jpeg" && ReadExifModel(buffer.data(), buffer.size(), model)) {
-			device_col.Append(Value(model));
-		} else {
-			device_col.Append(Value());
+		JpegMetadata jpeg;
+		if (format == "jpeg") {
+			ReadJpegMetadata(buffer.data(), buffer.size(), jpeg);
+			// A metadata segment ran past what we read: read on (only the missing part) and parse again.
+			// Each pass reads at least twice as much, so a large C2PA manifest needs only a few passes.
+			while (jpeg.bytes_needed > buffer.size() && buffer.size() < file_size && buffer.size() < MAX_READ_BYTES) {
+				idx_t old_size = buffer.size();
+				idx_t new_size = MinValue<idx_t>(MaxValue<idx_t>(jpeg.bytes_needed, old_size * 2), file_size);
+				new_size = MinValue<idx_t>(new_size, MAX_READ_BYTES);
+				buffer.resize(new_size);
+				handle->Read(buffer.data() + old_size, new_size - old_size, old_size);
+				jpeg = JpegMetadata();
+				ReadJpegMetadata(buffer.data(), buffer.size(), jpeg);
+			}
 		}
+
+		// Empty text means "not found", which is NULL in SQL
+		auto text_or_null = [](const string &text) {
+			return text.empty() ? Value() : Value(text);
+		};
+		device_col.Append(text_or_null(jpeg.model));
 		size_col.Append(Value::BIGINT(NumericCast<int64_t>(file_size)));
-		format_col.Append(format.empty() ? Value() : Value(format));
+		format_col.Append(text_or_null(format));
+		software_col.Append(text_or_null(jpeg.software));
+		// C2PA is only looked for in JPEG files so far, so other files get NULL (unknown), not false
+		c2pa_col.Append(format == "jpeg" ? Value::BOOLEAN(jpeg.has_c2pa) : Value());
+		source_type_col.Append(text_or_null(jpeg.source_type));
 
 		state.next_file++;
 		count++;
