@@ -18,16 +18,16 @@ test/data/c.jpg	Apple	iPhone 11	2023-05-20 14:12:45	16
 test/data/no_exif.jpg	NULL	NULL	NULL	1456
 
 # metadata.* spreads the STRUCT into columns
-query IIIIIIIIIIIII
+query IIIIIIIIIIIIIIIIIIIIII
 SELECT filename, metadata.* FROM (SELECT filename, image_metadata(content) AS metadata FROM images) WHERE metadata.device = 'iPhone 11' LIMIT 1
 ----
-test/data/c.jpg	Apple	iPhone 11	2023-05-20 14:12:45	NULL	NULL	16	12	jpeg	17.5.1	false	NULL	NULL
+test/data/c.jpg	Apple	iPhone 11	iPhone 11 back dual wide camera 4.25mm f/1.8	2023-05-20 14:12:45	NULL	NULL	NULL	16	12	1	50	1.8	0.008333333333333333	jpeg	17.5.1	NULL	NULL	NULL	false	NULL	NULL
 
 # The result is a STRUCT with the metadata columns of read_exif, in the same order
 query I
 SELECT typeof(image_metadata(content)) FROM images LIMIT 1;
 ----
-STRUCT(brand VARCHAR, device VARCHAR, taken_at TIMESTAMP, latitude DOUBLE, longitude DOUBLE, width INTEGER, height INTEGER, format VARCHAR, software VARCHAR, has_c2pa BOOLEAN, source_type VARCHAR, generator VARCHAR)
+STRUCT(brand VARCHAR, device VARCHAR, lens VARCHAR, taken_at TIMESTAMP, latitude DOUBLE, longitude DOUBLE, altitude DOUBLE, width INTEGER, height INTEGER, orientation INTEGER, iso INTEGER, f_number DOUBLE, exposure_time DOUBLE, format VARCHAR, software VARCHAR, title VARCHAR, author VARCHAR, keywords VARCHAR[], has_c2pa BOOLEAN, source_type VARCHAR, generator VARCHAR)
 
 # NULL in gives NULL out; bytes that are not an image give a STRUCT of NULLs, like read_exif
 query II
@@ -35,13 +35,17 @@ SELECT image_metadata(NULL) IS NULL, image_metadata('not an image'::BLOB).format
 ----
 true	true
 
-# Every test file: image_metadata on its bytes equals read_exif on its path
-query II
-SELECT count(*) >= 25, count(*) FILTER (WHERE m IS DISTINCT FROM r) FROM (
-	SELECT image_metadata(b.content) AS m,
-	       {'brand': e.brand, 'device': e.device, 'taken_at': e.taken_at, 'latitude': e.latitude, 'longitude': e.longitude, 'width': e.width, 'height': e.height,
-	        'format': e.format, 'software': e.software, 'has_c2pa': e.has_c2pa, 'source_type': e.source_type,
-	        'generator': e.generator} AS r
-	FROM read_blob('test/data/**/*') b JOIN read_exif('test/data/**/*') e USING (filename));
+# Every test file: image_metadata on its bytes equals read_exif on its path, in every column.
+# EXCEPT both ways finds any row that differs; it treats two NULLs as equal.
+statement ok
+CREATE TABLE from_blob AS SELECT filename, metadata.* FROM (
+	SELECT filename, image_metadata(content) AS metadata FROM read_blob('test/data/**/*'));
+
+statement ok
+CREATE TABLE from_file AS SELECT * EXCLUDE (size) FROM read_exif('test/data/**/*');
+
+query III
+SELECT (SELECT count(*) >= 29 FROM from_blob), (SELECT count(*) FROM (FROM from_blob EXCEPT FROM from_file)),
+       (SELECT count(*) FROM (FROM from_file EXCEPT FROM from_blob));
 ----
-true	0
+true	0	0

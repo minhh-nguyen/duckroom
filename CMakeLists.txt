@@ -15,8 +15,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include_directories(src/include)
 
-set(EXTENSION_SOURCES src/duckroom_extension.cpp src/read_exif.cpp
-                      src/exif_parser.cpp)
+set(EXTENSION_SOURCES
+    src/duckroom_extension.cpp
+    src/read_exif.cpp
+    src/exif_parser.cpp
+    src/tiff_reader.cpp
+    src/xmp_reader.cpp
+    src/c2pa_reader.cpp
+    src/metadata_columns.cpp
+    src/image_metadata.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})

@@ -1,0 +1,26 @@
+# name: test/sql/read_exif_xmp.test
+# description: title, author and keywords from XMP Dublin Core (dc:title, dc:creator, dc:subject) in JPEG and PNG
+# group: [sql]
+
+require duckroom
+
+# The XMP gives a title in two languages (the default comes first), two creators and four keyword
+# items, one of them empty. &amp; in the XML is decoded to &. Checked against Apple ImageIO.
+query IIII
+SELECT filename, title, author, keywords FROM read_exif('test/data/**/*') WHERE title IS NOT NULL ORDER BY filename;
+----
+test/data/metadata/tags_xmp.jpg	Tom & Jerry at the lake	Test Author	[lake, sunset, gia đình]
+test/data/metadata/tags_xmp.png	Tom & Jerry at the lake	Test Author	[lake, sunset, gia đình]
+
+# Files without these fields give NULL, not an empty list
+query III
+SELECT title, author, keywords FROM read_exif('test/data/a.jpg');
+----
+NULL	NULL	NULL
+
+# A typical filter: photos with one keyword
+query I
+SELECT filename FROM read_exif('test/data/**/*') WHERE list_contains(keywords, 'sunset') ORDER BY filename;
+----
+test/data/metadata/tags_xmp.jpg
+test/data/metadata/tags_xmp.png

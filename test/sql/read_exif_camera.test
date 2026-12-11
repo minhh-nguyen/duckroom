@@ -1,0 +1,38 @@
+# name: test/sql/read_exif_camera.test
+# description: lens, orientation, ISO, aperture (f_number) and exposure time from the EXIF tags; checked against Apple ImageIO
+# group: [sql]
+
+require duckroom
+
+# Every test image with any of these tags. a.jpg and b.jpg write no lens or exposure time.
+# tags_camera.jpg stores ISO as a LONG, the others as a SHORT.
+query IIIIII
+SELECT filename, lens, orientation, iso, f_number, exposure_time FROM read_exif('test/data/**/*')
+WHERE coalesce(lens, orientation::VARCHAR, iso::VARCHAR, f_number::VARCHAR, exposure_time::VARCHAR) IS NOT NULL
+ORDER BY filename;
+----
+test/data/a.jpg	NULL	NULL	100	1.6	NULL
+test/data/b.jpg	NULL	NULL	800	4.0	NULL
+test/data/c.jpg	iPhone 11 back dual wide camera 4.25mm f/1.8	1	50	1.8	0.008333333333333333
+test/data/metadata/tags_camera.jpg	Test Lens 35mm f/1.4	6	3200	2.8	0.004
+
+# tags_invalid.jpg has values that give NULL: Orientation 9 (the standard defines 1 to 8), an
+# f-number with denominator 0, and ISO stored as text
+query IIII
+SELECT orientation, iso, f_number, exposure_time FROM read_exif('test/data/metadata/tags_invalid.jpg');
+----
+NULL	NULL	NULL	NULL
+
+# Exposure time is in seconds: 1 / exposure_time gives the usual "1/250"
+query II
+SELECT filename, '1/' || round(1 / exposure_time)::INTEGER FROM read_exif('test/data/**/*') WHERE exposure_time IS NOT NULL ORDER BY filename;
+----
+test/data/c.jpg	1/120
+test/data/metadata/tags_camera.jpg	1/250
+
+# A typical filter: low-light photos
+query I
+SELECT filename FROM read_exif('test/data/**/*') WHERE iso >= 800 ORDER BY filename;
+----
+test/data/b.jpg
+test/data/metadata/tags_camera.jpg

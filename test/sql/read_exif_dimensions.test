@@ -32,6 +32,10 @@ test/data/metadata/png_exif_after_idat.png	2	2
 test/data/metadata/png_late_exif.png	2	2
 test/data/metadata/png_xmp.png	2	2
 test/data/metadata/sof_after_64k.jpg	8	8
+test/data/metadata/tags_camera.jpg	8	8
+test/data/metadata/tags_invalid.jpg	8	8
+test/data/metadata/tags_xmp.jpg	8	8
+test/data/metadata/tags_xmp.png	16	8
 test/data/no_exif.jpg	1456	816
 
 # A file that is not an image has no size

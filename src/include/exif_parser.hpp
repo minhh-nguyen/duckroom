@@ -15,15 +15,31 @@ struct ImageMetadata {
 	string make;
 	//! EXIF Model (0x0110): the camera model, e.g. "iPhone 11"
 	string model;
+	//! EXIF LensModel (0xA434), e.g. "iPhone 11 back dual wide camera 4.25mm f/1.8"
+	string lens;
 	//! EXIF DateTimeOriginal (0x9003), else DateTime (0x0132), as written: "YYYY:MM:DD HH:MM:SS"
 	string taken_at;
 	//! EXIF GPS position in decimal degrees, south and west negative; only set when has_location
 	bool has_location = false;
 	double latitude = 0;
 	double longitude = 0;
+	//! EXIF GPS altitude in meters, below sea level negative; only set when has_altitude
+	bool has_altitude = false;
+	double altitude = 0;
 	//! Image size in pixels, from the JPEG SOF segment or the PNG IHDR chunk; 0 when not found
 	uint32_t width = 0;
 	uint32_t height = 0;
+	//! EXIF Orientation (0x0112): 1 to 8, how to turn the image to show it upright; 0 when not found
+	uint32_t orientation = 0;
+	//! EXIF ISO (0x8827), aperture as an f-number (0x829D) and exposure time in seconds (0x829A);
+	//! 0 when not found
+	uint32_t iso = 0;
+	double f_number = 0;
+	double exposure_time = 0;
+	//! XMP dc:title, dc:subject (the keywords) and the first dc:creator
+	string title;
+	vector<string> keywords;
+	string author;
 	//! EXIF Software (0x0131): the program that wrote the file, e.g. "Adobe Photoshop 24.1"
 	string software;
 	//! true when the file carries a C2PA manifest store (Content Credentials): APP11 segments in a

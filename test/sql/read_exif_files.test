@@ -13,11 +13,11 @@ test/data/b.jpg
 test/data/c.jpg
 test/data/no_exif.jpg
 
-# ** also searches subfolders: d.png in test/data/, and five PNG files in test/data/metadata/
+# ** also searches subfolders: d.png in test/data/, and six PNG files in test/data/metadata/
 query I
 SELECT count(*) FROM read_exif('test/data/**/*.png');
 ----
-6
+7
 
 # A pattern that matches no file is an error, not an empty result
 statement error

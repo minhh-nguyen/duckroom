@@ -1,9 +1,8 @@
 #include "read_exif.hpp"
-#include "exif_parser.hpp"
+#include "metadata_columns.hpp"
 
 #include "duckdb/common/file_system.hpp"
 #include "duckdb/common/open_file_info.hpp"
-#include "duckdb/common/types/timestamp.hpp"
 
 #include <atomic>
 
@@ -14,66 +13,6 @@ static constexpr idx_t FIRST_READ_BYTES = idx_t(64) * 1024;
 // Metadata segments that continue past the first read (C2PA manifests often do) are read up to
 // this size; a file whose metadata is larger keeps what fits.
 static constexpr idx_t MAX_READ_BYTES = idx_t(4) * 1024 * 1024;
-
-// EXIF writes times as "YYYY:MM:DD HH:MM:SS", without a time zone. Turns that into a TIMESTAMP, or
-// NULL when the text is not a valid time (cameras with no clock set write "0000:00:00 00:00:00").
-static Value ExifTimestamp(string text) {
-	if (text.size() < 10 || text[4] != ':' || text[7] != ':') {
-		return Value();
-	}
-	text[4] = '-';
-	text[7] = '-';
-	timestamp_t result;
-	if (Timestamp::TryConvertTimestamp(text.c_str(), text.size(), result, false) != TimestampCastResult::SUCCESS) {
-		return Value();
-	}
-	return Value::TIMESTAMP(result);
-}
-
-// The metadata columns, in order: read_exif returns them after filename and size, image_metadata as
-// the fields of a STRUCT. MetadataValues must list its values in this order.
-static child_list_t<LogicalType> MetadataColumns() {
-	return {
-	    {"brand", LogicalType::VARCHAR},    {"device", LogicalType::VARCHAR},      {"taken_at", LogicalType::TIMESTAMP},
-	    {"latitude", LogicalType::DOUBLE},  {"longitude", LogicalType::DOUBLE},    {"width", LogicalType::INTEGER},
-	    {"height", LogicalType::INTEGER},   {"format", LogicalType::VARCHAR},      {"software", LogicalType::VARCHAR},
-	    {"has_c2pa", LogicalType::BOOLEAN}, {"source_type", LogicalType::VARCHAR}, {"generator", LogicalType::VARCHAR}};
-}
-
-// Parses the bytes of an image (or its start) into `metadata` and returns its format ("" when not an image).
-static string ParseImage(const uint8_t *data, idx_t size, ImageMetadata &metadata) {
-	metadata = ImageMetadata();
-	// Each parser returns false at once for the other format
-	ReadJpegMetadata(data, size, metadata) || ReadPngMetadata(data, size, metadata);
-	return DetectFormat(data, size);
-}
-
-// Turns what the parser found into SQL values, in the order of MetadataColumns.
-static vector<Value> MetadataValues(const string &format, const ImageMetadata &metadata) {
-	// Empty text means "not found", which is NULL in SQL
-	auto text_or_null = [](const string &text) {
-		return text.empty() ? Value() : Value(text);
-	};
-	// 0 means "not found"; a damaged PNG can claim a size that does not fit an INTEGER
-	auto pixels_or_null = [](uint32_t pixels) {
-		return pixels == 0 || pixels > NumericLimits<int32_t>::Maximum() ? Value() : Value::INTEGER(int32_t(pixels));
-	};
-	return {
-	    text_or_null(metadata.make),
-	    text_or_null(metadata.model),
-	    ExifTimestamp(metadata.taken_at),
-	    metadata.has_location ? Value::DOUBLE(metadata.latitude) : Value(),
-	    metadata.has_location ? Value::DOUBLE(metadata.longitude) : Value(),
-	    pixels_or_null(metadata.width),
-	    pixels_or_null(metadata.height),
-	    text_or_null(format),
-	    text_or_null(metadata.software),
-	    // C2PA is looked for in JPEG and PNG files; other files get NULL (unknown), not false
-	    format.empty() ? Value() : Value::BOOLEAN(metadata.has_c2pa),
-	    text_or_null(metadata.source_type),
-	    text_or_null(metadata.generator),
-	};
-}
 
 // What bind finds out, once per query. Read-only after bind.
 struct ReadExifBindData : public TableFunctionData {
@@ -162,27 +101,6 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 
 		count++;
 	}
-}
-
-// image_metadata(blob): the same metadata as read_exif, for image bytes that are already in a BLOB
-// (a table column, read_blob, a Parquet file). The whole image is there, so there is no read-on step.
-static void ImageMetadataFunction(DataChunk &args, ExpressionState &state, Vector &result) {
-	for (idx_t row = 0; row < args.size(); row++) {
-		Value blob = args.GetValue(0, row);
-		if (blob.IsNull()) {
-			result.SetValue(row, Value());
-			continue;
-		}
-		auto &bytes = StringValue::Get(blob);
-		ImageMetadata metadata;
-		string format = ParseImage(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size(), metadata);
-		result.SetValue(row, Value::STRUCT(result.GetType(), MetadataValues(format, metadata)));
-	}
-}
-
-ScalarFunction GetImageMetadataFunction() {
-	return ScalarFunction("image_metadata", {LogicalType::BLOB}, LogicalType::STRUCT(MetadataColumns()),
-	                      ImageMetadataFunction);
 }
 
 TableFunction GetReadExifFunction() {

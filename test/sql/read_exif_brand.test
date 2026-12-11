@@ -17,6 +17,8 @@ test/data/metadata/gps_no_ref.jpg	GPS Test	NULL
 test/data/metadata/gps_north_east.jpg	GPS Test	NULL
 test/data/metadata/gps_south_west.jpg	GPS Test	NULL
 test/data/metadata/late_exif.jpg	Example	Late Header Cam
+test/data/metadata/tags_camera.jpg	Tag Test	NULL
+test/data/metadata/tags_invalid.jpg	Bad Tag	NULL
 
 # A typical filter: every photo from one maker, whatever the model
 query I

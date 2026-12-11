@@ -1,4 +1,4 @@
-# Test images for brand, dates, location, size, software, C2PA, source type and PNG metadata
+# Test images for brand, dates, location, camera settings, XMP fields, size, software, C2PA, source type and PNG metadata
 
 | File                   | Source                                                                                                            | What it holds                                                                                        |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -20,6 +20,10 @@
 | `gps_south_west.jpg` | made for this project from `ai_xmp_element.jpg` | a GPS IFD: 22° 54' 0" S, 43° 10' 48" W |
 | `gps_no_fix.jpg` | made for this project from `ai_xmp_element.jpg` | a GPS IFD whose coordinates have denominators of 0 |
 | `gps_no_ref.jpg` | made for this project from `ai_xmp_element.jpg` | GPS coordinates without the N/S and E/W tags |
+| `tags_camera.jpg` | made for this project from `ai_xmp_element.jpg` | little-endian EXIF: Orientation 6, LensModel, ISO 3200 (as a LONG), f/2.8, 1/250 s, GPS 31° 30' N, 35° 30' E, 423.5 m below sea level |
+| `tags_invalid.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF values that must give `NULL`: Orientation 9, an f-number and an altitude with denominator 0, ISO as text |
+| `tags_xmp.jpg` | made for this project from `ai_xmp_element.jpg` | XMP with dc:title (two languages, `&amp;`), two dc:creator and four dc:subject items, one empty |
+| `tags_xmp.png` | made for this project from `../d.png` | the same XMP in an iTXt chunk |
 
 The two C2PA JPEG files are kept byte for byte as published; `png_c2pa.png` reuses the manifest
 of one of them. Their signatures are not checked by

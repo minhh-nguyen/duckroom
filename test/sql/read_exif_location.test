@@ -7,11 +7,13 @@ require duckroom
 # Every test image with a position; checked against Apple ImageIO
 # gps_north_east.jpg: 21 deg 1' 42.0" N, 105 deg 51' 15.6" E (Hanoi)
 # gps_south_west.jpg: 22 deg 54' 0" S, 43 deg 10' 48" W (Rio de Janeiro)
+# tags_camera.jpg: 31 deg 30' N, 35 deg 30' E (the Dead Sea)
 query III
 SELECT filename, round(latitude, 6), round(longitude, 6) FROM read_exif('test/data/**/*') WHERE latitude IS NOT NULL ORDER BY filename;
 ----
 test/data/metadata/gps_north_east.jpg	21.028333	105.854333
 test/data/metadata/gps_south_west.jpg	-22.9	-43.18
+test/data/metadata/tags_camera.jpg	31.5	35.5
 
 # gps_no_fix.jpg has denominators of 0, written by some devices without a position fix
 # gps_no_ref.jpg has coordinates but no N/S or E/W tag, so the hemisphere is unknown
@@ -32,3 +34,12 @@ query I
 SELECT filename FROM read_exif('test/data/**/*') WHERE latitude BETWEEN 20.9 AND 21.1 AND longitude BETWEEN 105.7 AND 105.9;
 ----
 test/data/metadata/gps_north_east.jpg
+
+# altitude is in meters; GPSAltitudeRef 1 means below sea level, so the value is negative.
+# tags_invalid.jpg has an altitude with denominator 0, which gives NULL.
+query II
+SELECT filename, altitude FROM read_exif('test/data/metadata/tags_*.jpg') ORDER BY filename;
+----
+test/data/metadata/tags_camera.jpg	-423.5
+test/data/metadata/tags_invalid.jpg	NULL
+test/data/metadata/tags_xmp.jpg	NULL
