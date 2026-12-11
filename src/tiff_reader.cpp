@@ -27,11 +27,13 @@ static void ReadAsciiEntry(const uint8_t *tiff, idx_t size, idx_t entry, bool li
 
 // Tags that are collected over several IFDs before they become fields of ImageMetadata.
 struct TiffTags {
-	string date_time;      // DateTime (0x0132) in IFD0
-	string latitude_ref;   // "N" or "S"
-	string longitude_ref;  // "E" or "W"
-	double latitude = -1;  // degrees, without a sign; -1 when not found
-	double longitude = -1; // degrees, without a sign; -1 when not found
+	string date_time;       // DateTime (0x0132) in IFD0
+	string offset;          // OffsetTime (0x9010): the offset from UTC of DateTime, e.g. "+07:00"
+	string offset_original; // OffsetTimeOriginal (0x9011): the offset from UTC of DateTimeOriginal
+	string latitude_ref;    // "N" or "S"
+	string longitude_ref;   // "E" or "W"
+	double latitude = -1;   // degrees, without a sign; -1 when not found
+	double longitude = -1;  // degrees, without a sign; -1 when not found
 	bool below_sea_level = false;
 	double altitude = -1; // meters, without a sign; -1 when not found
 };
@@ -113,6 +115,19 @@ static void ReadIfd(const uint8_t *tiff, idx_t size, idx_t ifd, bool little_endi
 				result.iso = ReadInlineNumber(tiff, entry, little_endian);
 			} else if (tag == 0xA434) { // LensModel
 				ReadAsciiEntry(tiff, size, entry, little_endian, result.lens);
+			} else if (tag == 0x9010) {
+				ReadAsciiEntry(tiff, size, entry, little_endian, tags.offset);
+			} else if (tag == 0x9011) {
+				ReadAsciiEntry(tiff, size, entry, little_endian, tags.offset_original);
+			} else if (tag == 0x920A) { // FocalLength, in millimeters
+				ReadRationals(tiff, size, entry, little_endian, 1, &result.focal_length);
+			} else if (tag == 0xA405) { // FocalLengthIn35mmFilm
+				result.focal_length_35mm = ReadInlineNumber(tiff, entry, little_endian);
+			} else if (tag == 0x9209 && ReadU16(tiff, entry + 2, little_endian) == 3 &&
+			           ReadU32(tiff, entry + 4, little_endian) == 1) {
+				// Flash, one SHORT of flags: bit 0 is set when the flash fired
+				result.has_flash = true;
+				result.flash_fired = (ReadU16(tiff, entry + 8, little_endian) & 1) != 0;
 			}
 		} else if (kind == IfdKind::GPS) {
 			if (tag == 0x0001) {
@@ -167,8 +182,12 @@ void ReadTiffTags(const uint8_t *tiff, idx_t size, ImageMetadata &result) {
 	TiffTags tags;
 	ReadIfd(tiff, size, ReadU32(tiff, 4, little_endian), little_endian, IfdKind::IFD0, result, tags);
 	// The capture time is what people search by; the change time is the best guess without it
+	// Each time has its own offset tag: never pair one time with the other's offset
 	if (result.taken_at.empty()) {
 		result.taken_at = tags.date_time;
+		result.taken_at_offset = tags.offset;
+	} else {
+		result.taken_at_offset = tags.offset_original;
 	}
 	// South and west are negative. Without its hemisphere a coordinate could be on either side, and a
 	// value out of range is damaged, so both count as no position.

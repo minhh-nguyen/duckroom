@@ -42,4 +42,5 @@ SELECT filename, altitude FROM read_exif('test/data/metadata/tags_*.jpg') ORDER 
 ----
 test/data/metadata/tags_camera.jpg	-423.5
 test/data/metadata/tags_invalid.jpg	NULL
+test/data/metadata/tags_offset.jpg	NULL
 test/data/metadata/tags_xmp.jpg	NULL

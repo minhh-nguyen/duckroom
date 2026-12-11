@@ -39,6 +39,8 @@ README.md lists the columns, the source files and the limitations.
 - `read_exif` is a table function (globs, several threads); `image_metadata` is a scalar function
   over a BLOB. Both return the columns of `MetadataColumns()` in `src/metadata_columns.cpp`: add a
   new field there, in `MetadataValues`, and in `ImageMetadata` (`src/include/exif_parser.hpp`).
+  `read_exif` uses projection pushdown: `output.data[i]` is column `column_ids[i]`, not column `i`,
+  so fill columns through that list.
 - The parsers (`src/exif_parser.cpp`, `tiff_reader.cpp`, `xmp_reader.cpp`, `c2pa_reader.cpp`) work
   on a byte buffer only and must never read outside it: check every offset against the size.
 - Python: annotate every function signature with types and keep it black-formatted. CI's format

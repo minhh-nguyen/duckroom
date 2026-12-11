@@ -59,3 +59,30 @@ SELECT count(*) FROM ((FROM one_thread EXCEPT FROM read_exif('test/data/**/*'))
                       UNION ALL (FROM read_exif('test/data/**/*') EXCEPT FROM one_thread));
 ----
 0
+
+# Projection pushdown: read_exif fills only the columns a query uses, in the order the query asks for
+# them, and opens no file when neither size nor metadata is used. Every projection must give the
+# same values as reading all columns.
+statement ok
+CREATE TABLE all_columns AS SELECT * FROM read_exif('test/data/**/*');
+
+query I
+SELECT count(*) FROM (
+	(SELECT generator, size, filename, flash FROM read_exif('test/data/**/*'))
+	EXCEPT (SELECT generator, size, filename, flash FROM all_columns));
+----
+0
+
+# count(*) uses no column at all; filename and size alone need no metadata
+query III
+SELECT (SELECT count(*) FROM read_exif('test/data/**/*')) = (SELECT count(*) FROM all_columns),
+       (SELECT count(*) FROM (SELECT filename FROM read_exif('test/data/**/*') EXCEPT SELECT filename FROM all_columns)),
+       (SELECT sum(size) FROM read_exif('test/data/**/*')) = (SELECT sum(size) FROM all_columns);
+----
+true	0	true
+
+# A filter on a column the query does not return still sees that column
+query I
+SELECT filename FROM read_exif('test/data/*') WHERE brand = 'Canon';
+----
+test/data/b.jpg

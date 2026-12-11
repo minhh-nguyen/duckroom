@@ -20,8 +20,9 @@
 | `gps_south_west.jpg` | made for this project from `ai_xmp_element.jpg` | a GPS IFD: 22° 54' 0" S, 43° 10' 48" W |
 | `gps_no_fix.jpg` | made for this project from `ai_xmp_element.jpg` | a GPS IFD whose coordinates have denominators of 0 |
 | `gps_no_ref.jpg` | made for this project from `ai_xmp_element.jpg` | GPS coordinates without the N/S and E/W tags |
-| `tags_camera.jpg` | made for this project from `ai_xmp_element.jpg` | little-endian EXIF: Orientation 6, LensModel, ISO 3200 (as a LONG), f/2.8, 1/250 s, GPS 31° 30' N, 35° 30' E, 423.5 m below sea level |
-| `tags_invalid.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF values that must give `NULL`: Orientation 9, an f-number and an altitude with denominator 0, ISO as text |
+| `tags_camera.jpg` | made for this project from `ai_xmp_element.jpg` | little-endian EXIF: Orientation 6, LensModel, ISO 3200 (as a LONG), f/2.8, 1/250 s, 50 mm (75 mm in 35 mm terms), flash fired, capture time 2024-03-10 23:30:00 at +07:00 (and an OffsetTime -05:00 that must not be used), GPS 31° 30' N, 35° 30' E, 423.5 m below sea level |
+| `tags_invalid.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF values that must give `NULL`: Orientation 9, an f-number, a focal length and an altitude with denominator 0, ISO as text, Flash as a LONG, the offset +25:00 |
+| `tags_offset.jpg` | made for this project from `ai_xmp_element.jpg` | only DateTime 2024-01-01 01:00:00 with OffsetTime -05:00 (and an OffsetTimeOriginal +09:00 that must not be used), a flash that did not fire |
 | `tags_xmp.jpg` | made for this project from `ai_xmp_element.jpg` | XMP with dc:title (two languages, `&amp;`), two dc:creator and four dc:subject items, one empty |
 | `tags_xmp.png` | made for this project from `../d.png` | the same XMP in an iTXt chunk |
 

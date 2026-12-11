@@ -2,6 +2,8 @@
 
 #include "metadata_columns.hpp"
 
+#include "duckdb/common/string_util.hpp"
+#include "duckdb/common/types/interval.hpp"
 #include "duckdb/common/types/timestamp.hpp"
 
 namespace duckdb {
@@ -21,17 +23,42 @@ static Value ExifTimestamp(string text) {
 	return Value::TIMESTAMP(result);
 }
 
+// Turns a local EXIF time and its offset from UTC, "+HH:MM" or "-HH:MM", into the time in UTC:
+// 23:30 at +07:00 is 16:30 UTC. NULL when either is missing or not valid; offsets in use run from
+// -12:00 to +14:00, and cameras that do not know the offset write "   :  ".
+static Value ExifUtcTimestamp(const string &time, const string &offset) {
+	Value local = ExifTimestamp(time);
+	if (local.IsNull() || offset.size() != 6 || (offset[0] != '+' && offset[0] != '-') || offset[3] != ':') {
+		return Value();
+	}
+	for (idx_t i : {1, 2, 4, 5}) {
+		if (!StringUtil::CharacterIsDigit(offset[i])) {
+			return Value();
+		}
+	}
+	int hours = (offset[1] - '0') * 10 + (offset[2] - '0');
+	int minutes = (offset[4] - '0') * 10 + (offset[5] - '0');
+	if (minutes > 59 || hours * 60 + minutes > 14 * 60) {
+		return Value();
+	}
+	int64_t micros = Interval::MICROS_PER_MINUTE * (hours * 60 + minutes);
+	int64_t utc = local.GetValue<timestamp_t>().value + (offset[0] == '+' ? -micros : micros);
+	return Value::TIMESTAMP(timestamp_t(utc));
+}
+
 child_list_t<LogicalType> MetadataColumns() {
-	return {{"brand", LogicalType::VARCHAR},        {"device", LogicalType::VARCHAR},
-	        {"lens", LogicalType::VARCHAR},         {"taken_at", LogicalType::TIMESTAMP},
-	        {"latitude", LogicalType::DOUBLE},      {"longitude", LogicalType::DOUBLE},
-	        {"altitude", LogicalType::DOUBLE},      {"width", LogicalType::INTEGER},
-	        {"height", LogicalType::INTEGER},       {"orientation", LogicalType::INTEGER},
-	        {"iso", LogicalType::INTEGER},          {"f_number", LogicalType::DOUBLE},
-	        {"exposure_time", LogicalType::DOUBLE}, {"format", LogicalType::VARCHAR},
-	        {"software", LogicalType::VARCHAR},     {"title", LogicalType::VARCHAR},
-	        {"author", LogicalType::VARCHAR},       {"keywords", LogicalType::LIST(LogicalType::VARCHAR)},
-	        {"has_c2pa", LogicalType::BOOLEAN},     {"source_type", LogicalType::VARCHAR},
+	return {{"brand", LogicalType::VARCHAR},          {"device", LogicalType::VARCHAR},
+	        {"lens", LogicalType::VARCHAR},           {"taken_at", LogicalType::TIMESTAMP},
+	        {"taken_at_utc", LogicalType::TIMESTAMP}, {"latitude", LogicalType::DOUBLE},
+	        {"longitude", LogicalType::DOUBLE},       {"altitude", LogicalType::DOUBLE},
+	        {"width", LogicalType::INTEGER},          {"height", LogicalType::INTEGER},
+	        {"orientation", LogicalType::INTEGER},    {"iso", LogicalType::INTEGER},
+	        {"f_number", LogicalType::DOUBLE},        {"exposure_time", LogicalType::DOUBLE},
+	        {"focal_length", LogicalType::DOUBLE},    {"focal_length_35mm", LogicalType::INTEGER},
+	        {"flash", LogicalType::BOOLEAN},          {"format", LogicalType::VARCHAR},
+	        {"software", LogicalType::VARCHAR},       {"title", LogicalType::VARCHAR},
+	        {"author", LogicalType::VARCHAR},         {"keywords", LogicalType::LIST(LogicalType::VARCHAR)},
+	        {"has_c2pa", LogicalType::BOOLEAN},       {"source_type", LogicalType::VARCHAR},
 	        {"generator", LogicalType::VARCHAR}};
 }
 
@@ -63,6 +90,7 @@ vector<Value> MetadataValues(const string &format, const ImageMetadata &metadata
 	    text_or_null(metadata.model),
 	    text_or_null(metadata.lens),
 	    ExifTimestamp(metadata.taken_at),
+	    ExifUtcTimestamp(metadata.taken_at, metadata.taken_at_offset),
 	    metadata.has_location ? Value::DOUBLE(metadata.latitude) : Value(),
 	    metadata.has_location ? Value::DOUBLE(metadata.longitude) : Value(),
 	    metadata.has_altitude ? Value::DOUBLE(metadata.altitude) : Value(),
@@ -73,6 +101,9 @@ vector<Value> MetadataValues(const string &format, const ImageMetadata &metadata
 	    number_or_null(metadata.iso),
 	    positive_or_null(metadata.f_number),
 	    positive_or_null(metadata.exposure_time),
+	    positive_or_null(metadata.focal_length),
+	    number_or_null(metadata.focal_length_35mm),
+	    metadata.has_flash ? Value::BOOLEAN(metadata.flash_fired) : Value(),
 	    text_or_null(format),
 	    text_or_null(metadata.software),
 	    text_or_null(metadata.title),

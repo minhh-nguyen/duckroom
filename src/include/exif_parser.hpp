@@ -19,6 +19,9 @@ struct ImageMetadata {
 	string lens;
 	//! EXIF DateTimeOriginal (0x9003), else DateTime (0x0132), as written: "YYYY:MM:DD HH:MM:SS"
 	string taken_at;
+	//! The offset from UTC of taken_at, as written: "+07:00" (EXIF OffsetTimeOriginal 0x9011, or OffsetTime
+	//! 0x9010 for DateTime); empty when not found
+	string taken_at_offset;
 	//! EXIF GPS position in decimal degrees, south and west negative; only set when has_location
 	bool has_location = false;
 	double latitude = 0;
@@ -36,6 +39,12 @@ struct ImageMetadata {
 	uint32_t iso = 0;
 	double f_number = 0;
 	double exposure_time = 0;
+	//! EXIF FocalLength (0x920A) in millimeters and FocalLengthIn35mmFilm (0xA405); 0 when not found
+	double focal_length = 0;
+	uint32_t focal_length_35mm = 0;
+	//! EXIF Flash (0x9209): whether the flash fired; only set when has_flash
+	bool has_flash = false;
+	bool flash_fired = false;
 	//! XMP dc:title, dc:subject (the keywords) and the first dc:creator
 	string title;
 	vector<string> keywords;

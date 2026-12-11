@@ -13,6 +13,9 @@ test/data/b.jpg	2024-12-24 18:05:30
 test/data/c.jpg	2023-05-20 14:12:45
 test/data/metadata/dates_changed_only.jpg	2020-01-02 03:04:05
 test/data/metadata/dates_original.jpg	2019-08-09 10:11:12
+test/data/metadata/tags_camera.jpg	2024-03-10 23:30:00
+test/data/metadata/tags_invalid.jpg	2024-01-01 00:00:00
+test/data/metadata/tags_offset.jpg	2024-01-01 01:00:00
 
 # dates_original.jpg also has DateTime 2021-03-04 05:06:07; the capture time (Exif IFD) wins
 # dates_changed_only.jpg has only DateTime in IFD0, which is used when there is no capture time
@@ -35,3 +38,29 @@ SELECT year(taken_at) AS y, count(*) FROM read_exif('test/data/*.jpg') WHERE tak
 2023	1
 2024	1
 2025	1
+
+# taken_at_utc: taken_at minus its offset from UTC. Each time has its own offset tag, never the other's:
+# tags_camera.jpg: capture time 23:30 at OffsetTimeOriginal +07:00, so 16:30 UTC (its OffsetTime
+#   -05:00 belongs to DateTime, which the file does not have)
+# tags_offset.jpg: only DateTime, 01:00 at OffsetTime -05:00, so 06:00 UTC (its OffsetTimeOriginal
+#   +09:00 belongs to a capture time the file does not have)
+# Checked against Apple ImageIO.
+query III
+SELECT filename, taken_at, taken_at_utc FROM read_exif('test/data/**/*') WHERE taken_at_utc IS NOT NULL ORDER BY filename;
+----
+test/data/metadata/tags_camera.jpg	2024-03-10 23:30:00	2024-03-10 16:30:00
+test/data/metadata/tags_offset.jpg	2024-01-01 01:00:00	2024-01-01 06:00:00
+
+# tags_invalid.jpg has a valid time but the offset +25:00, outside -12:00 to +14:00: no UTC time.
+# A time without an offset, like most older cameras write, has none either.
+query II
+SELECT filename, taken_at_utc FROM read_exif('test/data/**/*') WHERE filename SIMILAR TO '.*/(c|tags_invalid)\.jpg' ORDER BY filename;
+----
+test/data/c.jpg	NULL
+test/data/metadata/tags_invalid.jpg	NULL
+
+# Sorting by taken_at_utc orders photos from different time zones by the moment they were taken
+query I
+SELECT filename FROM read_exif('test/data/metadata/tags_*.jpg') WHERE taken_at_utc IS NOT NULL ORDER BY taken_at_utc DESC LIMIT 1;
+----
+test/data/metadata/tags_camera.jpg

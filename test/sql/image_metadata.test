@@ -18,16 +18,16 @@ test/data/c.jpg	Apple	iPhone 11	2023-05-20 14:12:45	16
 test/data/no_exif.jpg	NULL	NULL	NULL	1456
 
 # metadata.* spreads the STRUCT into columns
-query IIIIIIIIIIIIIIIIIIIIII
+query IIIIIIIIIIIIIIIIIIIIIIIIII
 SELECT filename, metadata.* FROM (SELECT filename, image_metadata(content) AS metadata FROM images) WHERE metadata.device = 'iPhone 11' LIMIT 1
 ----
-test/data/c.jpg	Apple	iPhone 11	iPhone 11 back dual wide camera 4.25mm f/1.8	2023-05-20 14:12:45	NULL	NULL	NULL	16	12	1	50	1.8	0.008333333333333333	jpeg	17.5.1	NULL	NULL	NULL	false	NULL	NULL
+test/data/c.jpg	Apple	iPhone 11	iPhone 11 back dual wide camera 4.25mm f/1.8	2023-05-20 14:12:45	NULL	NULL	NULL	NULL	16	12	1	50	1.8	0.008333333333333333	4.25	NULL	NULL	jpeg	17.5.1	NULL	NULL	NULL	false	NULL	NULL
 
 # The result is a STRUCT with the metadata columns of read_exif, in the same order
 query I
 SELECT typeof(image_metadata(content)) FROM images LIMIT 1;
 ----
-STRUCT(brand VARCHAR, device VARCHAR, lens VARCHAR, taken_at TIMESTAMP, latitude DOUBLE, longitude DOUBLE, altitude DOUBLE, width INTEGER, height INTEGER, orientation INTEGER, iso INTEGER, f_number DOUBLE, exposure_time DOUBLE, format VARCHAR, software VARCHAR, title VARCHAR, author VARCHAR, keywords VARCHAR[], has_c2pa BOOLEAN, source_type VARCHAR, generator VARCHAR)
+STRUCT(brand VARCHAR, device VARCHAR, lens VARCHAR, taken_at TIMESTAMP, taken_at_utc TIMESTAMP, latitude DOUBLE, longitude DOUBLE, altitude DOUBLE, width INTEGER, height INTEGER, orientation INTEGER, iso INTEGER, f_number DOUBLE, exposure_time DOUBLE, focal_length DOUBLE, focal_length_35mm INTEGER, flash BOOLEAN, format VARCHAR, software VARCHAR, title VARCHAR, author VARCHAR, keywords VARCHAR[], has_c2pa BOOLEAN, source_type VARCHAR, generator VARCHAR)
 
 # NULL in gives NULL out; bytes that are not an image give a STRUCT of NULLs, like read_exif
 query II
@@ -45,7 +45,7 @@ statement ok
 CREATE TABLE from_file AS SELECT * EXCLUDE (size) FROM read_exif('test/data/**/*');
 
 query III
-SELECT (SELECT count(*) >= 29 FROM from_blob), (SELECT count(*) FROM (FROM from_blob EXCEPT FROM from_file)),
+SELECT (SELECT count(*) >= 30 FROM from_blob), (SELECT count(*) FROM (FROM from_blob EXCEPT FROM from_file)),
        (SELECT count(*) FROM (FROM from_file EXCEPT FROM from_blob));
 ----
 true	0	0

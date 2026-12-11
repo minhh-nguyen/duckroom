@@ -19,13 +19,28 @@ struct ReadExifBindData : public TableFunctionData {
 	vector<OpenFileInfo> file_infos;
 };
 
-// What changes while rows are produced: the next file to read. Several threads run
+// The columns of a row: filename, size, then the metadata columns.
+static constexpr column_t FILENAME_COLUMN = 0;
+static constexpr column_t SIZE_COLUMN = 1;
+static constexpr column_t FIRST_METADATA_COLUMN = 2;
+
+// Shared by all threads: the columns the query uses, and the next file to read. Several threads run
 // ReadExifFunction at once and each takes the next file from here, so no file is read twice.
 struct ReadExifGlobalState : public GlobalTableFunctionState {
-	explicit ReadExifGlobalState(idx_t file_count) : file_count(file_count) {
+	ReadExifGlobalState(idx_t file_count, vector<column_t> column_ids_p)
+	    : file_count(file_count), column_ids(std::move(column_ids_p)) {
+		for (auto column : column_ids) {
+			needs_size = needs_size || column == SIZE_COLUMN;
+			needs_metadata = needs_metadata || (!IsVirtualColumn(column) && column >= FIRST_METADATA_COLUMN);
+		}
 	}
 	std::atomic<idx_t> next_file {0};
 	const idx_t file_count;
+	// Projection pushdown: DuckDB lists the columns the query uses, and output.data[i] is column_ids[i].
+	// A query that needs no size or metadata never opens a file.
+	const vector<column_t> column_ids;
+	bool needs_size = false;
+	bool needs_metadata = false;
 
 	// Up to one thread per file; DuckDB caps this at its own thread setting
 	idx_t MaxThreads() const override {
@@ -52,7 +67,28 @@ static unique_ptr<FunctionData> ReadExifBind(ClientContext &context, TableFuncti
 
 // Called once before the first row is produced.
 static unique_ptr<GlobalTableFunctionState> ReadExifInit(ClientContext &context, TableFunctionInitInput &input) {
-	return make_uniq<ReadExifGlobalState>(input.bind_data->Cast<ReadExifBindData>().file_infos.size());
+	return make_uniq<ReadExifGlobalState>(input.bind_data->Cast<ReadExifBindData>().file_infos.size(),
+	                                      input.column_ids);
+}
+
+// Reads the start of an open file and parses its metadata; returns its format ("" when not an image).
+static string ReadImage(FileHandle &handle, idx_t file_size, ImageMetadata &metadata) {
+	idx_t bytes_to_read = MinValue<idx_t>(file_size, FIRST_READ_BYTES);
+	vector<uint8_t> buffer(bytes_to_read);
+	handle.Read(buffer.data(), bytes_to_read, 0);
+
+	string format = ParseImage(buffer.data(), buffer.size(), metadata);
+	// A metadata segment or chunk ran past what we read: read on (only the missing part) and parse
+	// again. Each pass reads at least twice as much, so a large C2PA manifest needs only a few passes.
+	while (metadata.bytes_needed > buffer.size() && buffer.size() < file_size && buffer.size() < MAX_READ_BYTES) {
+		idx_t old_size = buffer.size();
+		idx_t new_size = MinValue<idx_t>(MaxValue<idx_t>(metadata.bytes_needed, old_size * 2),
+		                                 MinValue<idx_t>(file_size, MAX_READ_BYTES));
+		buffer.resize(new_size);
+		handle.Read(buffer.data() + old_size, new_size - old_size, old_size);
+		ParseImage(buffer.data(), buffer.size(), metadata);
+	}
+	return format;
 }
 
 // Called again and again, by several threads at once; each call fills `output` with the next rows
@@ -71,40 +107,46 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 			break;
 		}
 		auto &file = bind_data.file_infos[file_index];
-		auto handle = fs.OpenFile(file, FileFlags::FILE_FLAGS_READ);
-		idx_t file_size = handle->GetFileSize();
 
-		idx_t bytes_to_read = MinValue<idx_t>(file_size, FIRST_READ_BYTES);
-		vector<uint8_t> buffer(bytes_to_read);
-		handle->Read(buffer.data(), bytes_to_read, 0);
-
-		ImageMetadata metadata;
-		string format = ParseImage(buffer.data(), buffer.size(), metadata);
-		// A metadata segment or chunk ran past what we read: read on (only the missing part) and parse
-		// again. Each pass reads at least twice as much, so a large C2PA manifest needs only a few passes.
-		while (metadata.bytes_needed > buffer.size() && buffer.size() < file_size && buffer.size() < MAX_READ_BYTES) {
-			idx_t old_size = buffer.size();
-			idx_t new_size = MinValue<idx_t>(MaxValue<idx_t>(metadata.bytes_needed, old_size * 2),
-			                                 MinValue<idx_t>(file_size, MAX_READ_BYTES));
-			buffer.resize(new_size);
-			handle->Read(buffer.data() + old_size, new_size - old_size, old_size);
-			ParseImage(buffer.data(), buffer.size(), metadata);
+		Value size;
+		vector<Value> values;
+		if (state.needs_size || state.needs_metadata) {
+			auto handle = fs.OpenFile(file, FileFlags::FILE_FLAGS_READ);
+			idx_t file_size = handle->GetFileSize();
+			size = Value::BIGINT(NumericCast<int64_t>(file_size));
+			if (state.needs_metadata) {
+				ImageMetadata metadata;
+				string format = ReadImage(*handle, file_size, metadata);
+				values = MetadataValues(format, metadata);
+			}
 		}
 
-		output.data[0].Append(Value(file.path));
-		output.data[1].Append(Value::BIGINT(NumericCast<int64_t>(file_size)));
-		auto values = MetadataValues(format, metadata);
-		D_ASSERT(values.size() + 2 == output.ColumnCount());
-		for (idx_t i = 0; i < values.size(); i++) {
-			output.data[i + 2].Append(values[i]);
+		for (idx_t i = 0; i < state.column_ids.size(); i++) {
+			column_t column = state.column_ids[i];
+			if (IsVirtualColumn(column)) {
+				// DuckDB 2.0.1 asks for column 0 even for count(*), as read_exif declares no virtual
+				// columns; this guard keeps a row id from a later version from indexing past `values`
+				continue;
+			}
+			if (column == FILENAME_COLUMN) {
+				output.data[i].Append(Value(file.path));
+			} else if (column == SIZE_COLUMN) {
+				output.data[i].Append(size);
+			} else {
+				D_ASSERT(column - FIRST_METADATA_COLUMN < values.size());
+				output.data[i].Append(values[column - FIRST_METADATA_COLUMN]);
+			}
 		}
-
 		count++;
 	}
+	// Sets the row count even when no column was filled (only virtual columns asked for)
+	output.SetChildCardinality(count);
 }
 
 TableFunction GetReadExifFunction() {
-	return TableFunction("read_exif", {LogicalType::VARCHAR}, ReadExifFunction, ReadExifBind, ReadExifInit);
+	TableFunction function("read_exif", {LogicalType::VARCHAR}, ReadExifFunction, ReadExifBind, ReadExifInit);
+	function.projection_pushdown = true;
+	return function;
 }
 
 } // namespace duckdb

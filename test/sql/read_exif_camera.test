@@ -36,3 +36,17 @@ SELECT filename FROM read_exif('test/data/**/*') WHERE iso >= 800 ORDER BY filen
 ----
 test/data/b.jpg
 test/data/metadata/tags_camera.jpg
+
+# Focal length in millimeters, the 35 mm equivalent, and whether the flash fired (bit 0 of the Flash tag).
+# c.jpg is a real iPhone photo with only a focal length. tags_camera.jpg: Flash 0x19 (fired, auto mode);
+# tags_offset.jpg: Flash 0x10 (did not fire). tags_invalid.jpg has a focal length with denominator 0
+# and Flash stored as a LONG instead of a SHORT: both NULL. Checked against Apple ImageIO.
+query IIII
+SELECT filename, focal_length, focal_length_35mm, flash FROM read_exif('test/data/**/*')
+WHERE coalesce(focal_length::VARCHAR, focal_length_35mm::VARCHAR, flash::VARCHAR) IS NOT NULL OR filename LIKE '%tags_invalid.jpg'
+ORDER BY filename;
+----
+test/data/c.jpg	4.25	NULL	NULL
+test/data/metadata/tags_camera.jpg	50.0	75	true
+test/data/metadata/tags_invalid.jpg	NULL	NULL	NULL
+test/data/metadata/tags_offset.jpg	NULL	NULL	false
