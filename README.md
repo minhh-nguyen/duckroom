@@ -50,7 +50,7 @@ row per matching file:
 | `title`             | `VARCHAR`   | the title from XMP `dc:title`, in the default language; `NULL` if none                                                                                                                                    |
 | `author`            | `VARCHAR`   | the first author from XMP `dc:creator`; `NULL` if none                                                                                                                                                    |
 | `keywords`          | `VARCHAR[]` | the keywords from XMP `dc:subject`, a list such as `[lake, sunset]`; `NULL` if none                                                                                                                       |
-| `has_c2pa`          | `BOOLEAN`   | `true` when the file carries a C2PA manifest (Content Credentials); `false` for a JPEG or PNG without one; `NULL` for other files                                                                         |
+| `has_c2pa`          | `BOOLEAN`   | `true` when the file carries a C2PA manifest (Content Credentials), not checked; `false` for a JPEG or PNG without one; `NULL` for other files                                                            |
 | `source_type`       | `VARCHAR`   | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`; `NULL` if there is none                                                                                 |
 | `generator`         | `VARCHAR`   | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`; `NULL` without C2PA                                                                                                     |
 
@@ -190,6 +190,8 @@ SELECT generator, count(*) AS n FROM read_exif('~/Downloads/**/*') WHERE has_c2p
 > These columns report what the file **says** about itself. They are labels, not detection:
 >
 > - The C2PA **signature is not checked**, so a manifest could be forged or belong to another file.
+>   `has_c2pa = true` means a manifest is there, not that it is valid. To verify a file, use
+>   [`c2patool`](https://opensource.contentauthenticity.org/docs/c2patool/).
 > - A missing label proves nothing: metadata is easy to remove, and most images carry none.
 > - `has_c2pa` is checked in JPEG and PNG files only so far; other formats get `NULL`.
 > - `source_type` and `generator` are found by looking for their fields in the manifest, not by
@@ -393,7 +395,7 @@ make test T=test/sql/read_exif_device.test
 | `read_exif_dimensions.test`  | width and height from JPEG SOF and PNG IHDR, including a SOF segment that starts at exactly 64 KB                                                 |
 | `read_exif_software.test`    | the EXIF Software tag in JPEG and PNG                                                                                                             |
 | `read_exif_c2pa.test`        | `has_c2pa` and `generator` for JPEG (APP11) and PNG (`caBX`), including a real Google AI image                                                    |
-| `read_exif_source_type.test` | source type from C2PA and from XMP (JPEG and PNG), and finding AI images with `ILIKE`                                                             |
+| `read_exif_source_type.test` | source type from C2PA and from XMP (JPEG and PNG), and finding files labeled as AI with `ILIKE`                                                   |
 
 Temporary test files go to `/tmp/duckroom-unittest`; set `DUCKDB_TEST_TEMP_DIR_ROOT` to change that.
 
