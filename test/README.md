@@ -1,11 +1,19 @@
 # Testing this extension
-This directory contains all the tests for this extension. The `sql` directory holds tests that are written as [SQLLogicTests](https://duckdb.org/dev/sqllogictest/intro.html). DuckDB aims to have most its tests in this format as SQL statements, so for the quack extension, this should probably be the goal too.
 
-The root makefile contains targets to build and run all of these tests. To run the SQLLogicTests:
+The `sql` directory holds the tests for duckroom, written as
+[SQLLogicTests](https://duckdb.org/docs/stable/dev/sqllogictest/intro). They read the images in
+`data/`; `data/metadata/SOURCES.md` says where each test image comes from.
+
+`make test` does not build first, so build, then run the tests:
+
 ```bash
+GEN=ninja make
 make test
 ```
-or 
+
+or, for a debug build:
+
 ```bash
+make debug
 make test_debug
 ```

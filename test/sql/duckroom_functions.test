@@ -1,0 +1,14 @@
+# name: test/sql/duckroom_functions.test
+# description: the functions carry a description and an example for duckdb_functions()
+# group: [sql]
+
+require duckroom
+
+query TTTT
+SELECT function_name, function_type, description LIKE 'Re%', len(examples)
+FROM duckdb_functions()
+WHERE function_name IN ('read_exif', 'image_metadata')
+ORDER BY function_name;
+----
+image_metadata	scalar	true	1
+read_exif	table	true	1

@@ -2,13 +2,38 @@
 
 #include "duckroom_extension.hpp"
 #include "duckdb.hpp"
+#include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
+#include "duckdb/parser/parsed_data/create_table_function_info.hpp"
 #include "read_exif.hpp"
 
 namespace duckdb {
 
+// Descriptions and examples show up in duckdb_functions() and on the generated extension docs page.
+static FunctionDescription Describe(const string &parameter, const LogicalType &type, const string &description,
+                                    const string &example) {
+	FunctionDescription result;
+	result.parameter_names = {parameter};
+	result.parameter_types = {type};
+	result.description = description;
+	result.examples = {example};
+	return result;
+}
+
 static void LoadInternal(ExtensionLoader &loader) {
-	loader.RegisterFunction(GetReadExifFunction());
-	loader.RegisterFunction(GetImageMetadataFunction());
+	CreateTableFunctionInfo read_exif(GetReadExifFunction());
+	read_exif.descriptions.push_back(
+	    Describe("pattern", LogicalType::VARCHAR,
+	             "Reads the metadata (EXIF, XMP, C2PA) of every JPEG or PNG file matching a path or glob pattern, one "
+	             "row per file.",
+	             "SELECT filename, device, taken_at FROM read_exif('~/Pictures/**/*') WHERE format = 'jpeg'"));
+	loader.RegisterFunction(std::move(read_exif));
+
+	CreateScalarFunctionInfo image_metadata(GetImageMetadataFunction());
+	image_metadata.descriptions.push_back(Describe(
+	    "image", LogicalType::BLOB,
+	    "Returns the metadata of a JPEG or PNG image stored as a BLOB, as a STRUCT with the columns of read_exif.",
+	    "SELECT image_metadata(content).device FROM read_blob('photo.jpg')"));
+	loader.RegisterFunction(std::move(image_metadata));
 }
 
 void DuckroomExtension::Load(ExtensionLoader &loader) {
