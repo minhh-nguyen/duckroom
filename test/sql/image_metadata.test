@@ -1,0 +1,47 @@
+# name: test/sql/image_metadata.test
+# description: image_metadata(blob) reads the same metadata as read_exif from image bytes already in a BLOB
+# group: [sql]
+
+require duckroom
+
+# Images stored in a table, as BLOBs
+statement ok
+CREATE TABLE images AS SELECT filename, content FROM read_blob('test/data/*.jpg');
+
+query IIIII
+SELECT filename, image_metadata(content).brand, image_metadata(content).device, image_metadata(content).taken_at, image_metadata(content).width
+FROM images ORDER BY filename;
+----
+test/data/a.jpg	Apple	iPhone 15	2025-07-14 09:30:00	16
+test/data/b.jpg	Canon	Canon EOS R6	2024-12-24 18:05:30	12
+test/data/c.jpg	Apple	iPhone 11	2023-05-20 14:12:45	16
+test/data/no_exif.jpg	NULL	NULL	NULL	1456
+
+# metadata.* spreads the STRUCT into columns
+query IIIIIIIIIII
+SELECT filename, metadata.* FROM (SELECT filename, image_metadata(content) AS metadata FROM images) WHERE metadata.device = 'iPhone 11' LIMIT 1
+----
+test/data/c.jpg	Apple	iPhone 11	2023-05-20 14:12:45	16	12	jpeg	17.5.1	false	NULL	NULL
+
+# The result is a STRUCT with the metadata columns of read_exif, in the same order
+query I
+SELECT typeof(image_metadata(content)) FROM images LIMIT 1;
+----
+STRUCT(brand VARCHAR, device VARCHAR, taken_at TIMESTAMP, width INTEGER, height INTEGER, format VARCHAR, software VARCHAR, has_c2pa BOOLEAN, source_type VARCHAR, generator VARCHAR)
+
+# NULL in gives NULL out; bytes that are not an image give a STRUCT of NULLs, like read_exif
+query II
+SELECT image_metadata(NULL) IS NULL, image_metadata('not an image'::BLOB).format IS NULL;
+----
+true	true
+
+# Every test file: image_metadata on its bytes equals read_exif on its path
+query II
+SELECT count(*) >= 21, count(*) FILTER (WHERE m IS DISTINCT FROM r) FROM (
+	SELECT image_metadata(b.content) AS m,
+	       {'brand': e.brand, 'device': e.device, 'taken_at': e.taken_at, 'width': e.width, 'height': e.height,
+	        'format': e.format, 'software': e.software, 'has_c2pa': e.has_c2pa, 'source_type': e.source_type,
+	        'generator': e.generator} AS r
+	FROM read_blob('test/data/**/*') b JOIN read_exif('test/data/**/*') e USING (filename));
+----
+true	0

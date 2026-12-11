@@ -7,8 +7,8 @@
 namespace duckdb {
 
 static void LoadInternal(ExtensionLoader &loader) {
-	// Register the read_exif table function
 	loader.RegisterFunction(GetReadExifFunction());
+	loader.RegisterFunction(GetImageMetadataFunction());
 }
 
 void DuckroomExtension::Load(ExtensionLoader &loader) {

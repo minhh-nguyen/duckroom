@@ -26,12 +26,12 @@ row per matching file:
 | Column        | Type        | Meaning                                                                                                                                                                        |
 | ------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `filename`    | `VARCHAR`   | path of the file, as matched by the pattern                                                                                                                                    |
+| `size`        | `BIGINT`    | file size in bytes                                                                                                                                                             |
 | `brand`       | `VARCHAR`   | who made the camera, from the EXIF `Make` tag (0x010F), e.g. `Apple`, `NIKON CORPORATION`, as the file writes it; `NULL` if none                                               |
 | `device`      | `VARCHAR`   | camera model from the EXIF `Model` tag (0x0110), e.g. `iPhone 11`; `NULL` if there is none                                                                                     |
 | `taken_at`    | `TIMESTAMP` | when the photo was taken (EXIF `DateTimeOriginal`), else when the file was last changed (EXIF `DateTime`); camera local time, no time zone; `NULL` if none or not a valid time |
 | `width`       | `INTEGER`   | image width in pixels, from the JPEG `SOF` segment or the PNG `IHDR` chunk; `NULL` if not found                                                                                |
 | `height`      | `INTEGER`   | image height in pixels, found the same way                                                                                                                                     |
-| `size`        | `BIGINT`    | file size in bytes                                                                                                                                                             |
 | `format`      | `VARCHAR`   | `jpeg` or `png`, detected from the file's first bytes; `NULL` for any other file                                                                                               |
 | `software`    | `VARCHAR`   | the program that wrote the file, from the EXIF `Software` tag (0x0131), e.g. `Adobe Photoshop 24.1`; `NULL` if there is none                                                   |
 | `has_c2pa`    | `BOOLEAN`   | `true` when the file carries a C2PA manifest (Content Credentials); `false` for a JPEG or PNG without one; `NULL` for other files                                              |
@@ -68,6 +68,24 @@ FROM read_exif('test/data/*') WHERE format IS NOT NULL ORDER BY filename;
 
 `no_exif.jpg` is a photo downloaded from the web, where the EXIF data was removed, so its device is
 `NULL`. `e.jpeg` is described under [Provenance](#provenance-ai-labels-and-content-credentials).
+
+## Images stored in DuckDB: `image_metadata`
+
+`read_exif` opens files. For image bytes that are already in a `BLOB` (a table column, `read_blob`,
+a Parquet file), use the scalar function `image_metadata(blob)`. It returns the same metadata
+columns as `read_exif` (all but `filename` and `size`), as one `STRUCT`:
+
+```sql
+CREATE TABLE images AS SELECT filename, content FROM read_blob('~/Pictures/**/*.jpg');
+
+SELECT filename, image_metadata(content).device, image_metadata(content).taken_at FROM images;
+
+-- every field as its own column
+SELECT filename, m.* FROM (SELECT filename, image_metadata(content) AS m FROM images);
+```
+
+`image_metadata(NULL)` is `NULL`; bytes that are not an image give a `STRUCT` whose fields are all
+`NULL`. The whole `BLOB` is already in memory, so the 4 MB read limit of `read_exif` does not apply.
 
 ## Provenance: AI labels and Content Credentials
 
@@ -324,6 +342,7 @@ make test T=test/sql/read_exif_device.test
 | `read_exif_brand.test`       | the EXIF Make tag, and filtering by maker                                                                    |
 | `read_exif_device.test`      | camera model from JPEG and PNG EXIF, including EXIF past 64 KB; EXIF after PNG image data is not read        |
 | `read_exif_taken_at.test`    | capture time over change time, an unset camera clock gives `NULL`, comparing and grouping by time            |
+| `image_metadata.test`        | `image_metadata` on stored BLOBs, and that it equals `read_exif` for every test file                         |
 | `read_exif_dimensions.test`  | width and height from JPEG SOF and PNG IHDR, including a SOF segment that starts at exactly 64 KB            |
 | `read_exif_software.test`    | the EXIF Software tag in JPEG and PNG                                                                        |
 | `read_exif_c2pa.test`        | `has_c2pa` and `generator` for JPEG (APP11) and PNG (`caBX`), including a real Google AI image               |
@@ -335,7 +354,7 @@ Temporary test files go to `/tmp/duckroom-unittest`; set `DUCKDB_TEST_TEMP_DIR_R
 
 | Path                         | Contents                                                                                                              |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `src/read_exif.cpp`          | the `read_exif` table function: globbing, reading files, output rows                                                  |
+| `src/read_exif.cpp`          | the `read_exif` table function (globbing, reading files, output rows) and the `image_metadata` scalar function        |
 | `src/exif_parser.cpp`        | format detection and the JPEG and PNG metadata parsers (EXIF, XMP, C2PA); works on a byte buffer, no file or SQL code |
 | `src/duckroom_extension.cpp` | extension entry point; registers the functions                                                                        |
 | `test/sql/`, `test/data/`    | SQL tests and test images                                                                                             |
