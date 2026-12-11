@@ -1,8 +1,9 @@
 # duckroom
 
 A DuckDB extension that lets you query image metadata with SQL, straight from a folder of files:
-which camera and lens took a photo, with which settings, when and where, how large it is, its title and keywords, which program last wrote it, and whether the file says it was made
-with AI or carries Content Credentials (C2PA).
+which camera and lens took a photo, with which settings, when and where, how large it is, its
+title and keywords, which program last wrote it, and whether the file says it was made with AI or
+carries Content Credentials (C2PA).
 
 ```sql
 SELECT filename, device FROM read_exif('~/Pictures/**/*.jpg') WHERE device = 'iPhone 11';
@@ -15,8 +16,8 @@ WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 ![duckroom in the DuckDB shell: camera, time and size of the test images, where they were taken, the images that declare AI, and image_metadata on images stored as BLOBs](docs/demo.gif)
 
 > [!NOTE]
-> This is an early, work-in-progress project. It reads JPEG and PNG files and extracts only a
-> few fields. See [Limitations](#limitations).
+> This is an early, work-in-progress project. It reads JPEG and PNG files only, and the metadata
+> fields listed below. See [Limitations](#limitations).
 
 ## The `read_exif` table function
 
@@ -162,6 +163,7 @@ FROM read_exif('test/data/metadata/*.png') ORDER BY filename;
 │ test/data/metadata/png_exif_after_idat.png │ NULL         │ NULL         │ false    │ NULL                    │ NULL             │
 │ test/data/metadata/png_late_exif.png       │ Late PNG Cam │ NULL         │ false    │ NULL                    │ NULL             │
 │ test/data/metadata/png_xmp.png             │ Prefixed Cam │ NULL         │ false    │ trainedAlgorithmicMedia │ NULL             │
+│ test/data/metadata/tags_xmp.png            │ NULL         │ NULL         │ false    │ NULL                    │ NULL             │
 └────────────────────────────────────────────┴──────────────┴──────────────┴──────────┴─────────────────────────┴──────────────────┘
 ```
 
@@ -199,6 +201,9 @@ SELECT generator, count(*) AS n FROM read_exif('~/Downloads/**/*') WHERE has_c2p
   `dc:` and `rdf:` prefixes and decodes only the five XML entities such as `&amp;`, and compressed
   XMP in PNG is skipped. `taken_at` has no time zone, because most cameras
   do not record one.
+- **Where metadata is read:** only before the image data (JPEG `SOS`, PNG `IDAT`) and within the
+  first 4 MB of a file. Metadata stored after the image, such as `png_exif_after_idat.png`, is not
+  read. `image_metadata` has the whole `BLOB` and no 4 MB limit.
 - The metadata is parsed even when a query selects only `filename` or `size`.
 
 ## Building
@@ -393,7 +398,7 @@ Temporary test files go to `/tmp/duckroom-unittest`; set `DUCKDB_TEST_TEMP_DIR_R
 | `src/c2pa_reader.cpp`        | C2PA manifests (Content Credentials): source type and generator                         |
 | `src/duckroom_extension.cpp` | extension entry point; registers the functions                                          |
 | `test/sql/`, `test/data/`    | SQL tests and test images                                                               |
-| `docs/`                      | the original DuckDB extension template documentation                                    |
+| `docs/`                      | `demo.tape` and the `demo.gif` it records; `UPDATING.md`, how to move to a new DuckDB   |
 
 ## License
 

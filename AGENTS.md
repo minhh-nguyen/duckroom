@@ -1,8 +1,9 @@
 # AGENTS.md
 
-DuckDB C++ extension. Repo is `duckroom`; the built extension is still named `waddle`.
-Target feature: query image metadata from SQL, e.g.
-`SELECT * FROM read_exif('~/Pictures/**/*.jpg') WHERE camera = 'iPhone 15';`
+DuckDB C++ extension `duckroom`: query image metadata (EXIF, XMP, C2PA) from SQL with the table
+function `read_exif(glob)` and the scalar function `image_metadata(blob)`, e.g.
+`SELECT * FROM read_exif('~/Pictures/**/*.jpg') WHERE device = 'iPhone 15';`
+README.md lists the columns, the source files and the limitations.
 
 ## Setup
 
@@ -10,18 +11,22 @@ Target feature: query image metadata from SQL, e.g.
   `git submodule update --init --recursive` (or `make pull`) before building.
 - `.clang-format`, `.clang-tidy`, `.editorconfig` are symlinks into `duckdb/`, so they only
   resolve after submodule init.
-- OpenSSL is pulled via vcpkg. Export `VCPKG_TOOLCHAIN_PATH=<vcpkg>/scripts/buildsystems/vcpkg.cmake`
-  before configuring. When changing dependencies, update both `vcpkg.json` and
-  `CMakeLists.txt` (`find_package` + `target_link_libraries`).
+- There are no vcpkg dependencies (`vcpkg.json` lists none). If you add one, export
+  `VCPKG_TOOLCHAIN_PATH=<vcpkg>/scripts/buildsystems/vcpkg.cmake` before configuring, and update both
+  `vcpkg.json` and `CMakeLists.txt` (`find_package` + `target_link_libraries`).
+- A local `vcpkg/` checkout is ignored by git. Never commit it: as a nested repository it becomes a
+  submodule entry without a URL, and CI checkout fails.
+- New `.cpp` files must be added to `EXTENSION_SOURCES` in `CMakeLists.txt`.
 
 ## Commands
 
 - Build: `make` (release) or `GEN=ninja make` for fast incremental rebuilds.
 - Artifacts: `build/release/duckdb`, `build/release/test/unittest`,
-  `build/release/extension/waddle/waddle.duckdb_extension`.
-- Interactive check: `./build/release/duckdb` (extension preloaded).
+  `build/release/extension/duckroom/duckroom.duckdb_extension`.
+- Interactive check: `./build/release/duckdb -unsigned`, then
+  `LOAD 'build/release/extension/duckroom/duckroom.duckdb_extension';` (it is not preloaded).
 - Tests: `make test` runs `test/*`; it does **not** build first, so run `make` beforehand.
-- Single test: `make test T=test/sql/waddle.test`.
+- Single test: `make test T=test/sql/read_exif_files.test`.
 - Format: `make format-check` / `make format-fix` (clang-format over `src test`).
 - Tidy: `make tidy-check` (slow; configures a separate `build/tidy` tree).
 - CI pins DuckDB `v2.0.1` and extension-ci-tools `v2.0-cyanoptera`, and runs `format;tidy`.
@@ -31,13 +36,18 @@ Target feature: query image metadata from SQL, e.g.
 - C++17, DuckDB style: tabs, `namespace duckdb`, clang-format from the `duckdb` submodule.
   Register new SQL functions in `LoadInternal`; keep the entry macro name consistent with the
   extension name.
-- Implement `read_exif` as a DuckDB table function (so globs and column projection work), not a
-  scalar function; add its registration alongside the existing ones.
+- `read_exif` is a table function (globs, several threads); `image_metadata` is a scalar function
+  over a BLOB. Both return the columns of `MetadataColumns()` in `src/metadata_columns.cpp`: add a
+  new field there, in `MetadataValues`, and in `ImageMetadata` (`src/include/exif_parser.hpp`).
+- The parsers (`src/exif_parser.cpp`, `tiff_reader.cpp`, `xmp_reader.cpp`, `c2pa_reader.cpp`) work
+  on a byte buffer only and must never read outside it: check every offset against the size.
 - Python: annotate every function signature with types and keep it black-formatted. CI's format
   job installs `black==24.*`.
 - CI uses clang-format 11; a newer local clang-format may produce different diffs.
-- Tests are SQLLogicTests in `test/sql/*.test`. Include `require waddle` before testing extension
-  behavior, and add a `query` block with expected output for each SQL feature.
+- Tests are SQLLogicTests in `test/sql/*.test`. Include `require duckroom` before testing extension
+  behavior, and add a `query` block with expected output for each SQL feature. New test images go in
+  `test/data/metadata/` with their source and license in its `SOURCES.md`; scripts that generate
+  them stay out of the repository.
 
 ## Updating DuckDB
 
