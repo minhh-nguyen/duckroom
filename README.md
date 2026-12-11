@@ -1,7 +1,7 @@
 # duckroom
 
 A DuckDB extension that lets you query image metadata with SQL, straight from a folder of files:
-which camera took a photo and when, how large it is, which program last wrote it, and whether the file says it was made
+which camera took a photo, when and where, how large it is, which program last wrote it, and whether the file says it was made
 with AI or carries Content Credentials (C2PA).
 
 ```sql
@@ -12,7 +12,7 @@ SELECT filename, source_type FROM read_exif('~/Downloads/**/*')
 WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 ```
 
-![read_exif in the DuckDB shell: camera, time and size of the test images, then the images that declare AI](docs/demo.gif)
+![duckroom in the DuckDB shell: camera, time and size of the test images, where they were taken, the images that declare AI, and image_metadata on images stored as BLOBs](docs/demo.gif)
 
 > [!NOTE]
 > This is an early, work-in-progress project. It reads JPEG and PNG files and extracts only a
@@ -30,6 +30,8 @@ row per matching file:
 | `brand`       | `VARCHAR`   | who made the camera, from the EXIF `Make` tag (0x010F), e.g. `Apple`, `NIKON CORPORATION`, as the file writes it; `NULL` if none                                               |
 | `device`      | `VARCHAR`   | camera model from the EXIF `Model` tag (0x0110), e.g. `iPhone 11`; `NULL` if there is none                                                                                     |
 | `taken_at`    | `TIMESTAMP` | when the photo was taken (EXIF `DateTimeOriginal`), else when the file was last changed (EXIF `DateTime`); camera local time, no time zone; `NULL` if none or not a valid time |
+| `latitude`    | `DOUBLE`    | where the photo was taken, from the EXIF GPS tags, in decimal degrees: north positive, south negative; `NULL` without a valid position                                         |
+| `longitude`   | `DOUBLE`    | the same, east positive, west negative                                                                                                                                         |
 | `width`       | `INTEGER`   | image width in pixels, from the JPEG `SOF` segment or the PNG `IHDR` chunk; `NULL` if not found                                                                                |
 | `height`      | `INTEGER`   | image height in pixels, found the same way                                                                                                                                     |
 | `format`      | `VARCHAR`   | `jpeg` or `png`, detected from the file's first bytes; `NULL` for any other file                                                                                               |
@@ -42,6 +44,9 @@ The format is detected from the file's contents (its "magic bytes"), not from it
 file named `photo.jpg` gets `format = NULL`. A file that is damaged or has no metadata gives `NULL`
 in that column instead of failing the query. A pattern that matches no file stops the query with
 `No files found that match the pattern`.
+
+Files are read on several threads at once (as many as DuckDB's `threads` setting allows), so rows
+come out in no fixed order: add `ORDER BY` when the order matters.
 
 ### Example
 
@@ -179,11 +184,11 @@ SELECT generator, count(*) AS n FROM read_exif('~/Downloads/**/*') WHERE has_c2p
 
 - **Formats:** JPEG and PNG are read. WebP, HEIC and others are not recognized yet
   (`format = NULL`, every metadata column `NULL`).
-- **Fields:** camera maker and model, time, image size, software and provenance labels only.
-  There is no GPS, lens or exposure data yet. `taken_at` has no time zone, because most cameras
+- **Fields:** camera maker and model, time, position, image size, software and provenance labels
+  only. There is no lens, exposure or altitude data yet. A GPS position without its N/S or E/W tag
+  gives `NULL`, because the hemisphere is unknown. `taken_at` has no time zone, because most cameras
   do not record one.
-- Files are read one after another on a single thread, and the metadata is parsed even when a
-  query selects only `filename` or `size`.
+- The metadata is parsed even when a query selects only `filename` or `size`.
 
 ## Building
 
@@ -285,6 +290,10 @@ If you forget `LOAD`, DuckDB answers _"Table Function with name read_exif does n
    GROUP BY device
    ORDER BY photos DESC;
 
+   -- Photos taken around Hanoi (a box of about 20 km)
+   SELECT filename, taken_at FROM read_exif('~/Pictures/**/*')
+   WHERE latitude BETWEEN 20.9 AND 21.1 AND longitude BETWEEN 105.7 AND 105.9;
+
    -- Photos taken in 2024, by month
    SELECT month(taken_at) AS month, count(*) FROM read_exif('~/Pictures/**/*')
    WHERE year(taken_at) = 2024 GROUP BY month ORDER BY month;
@@ -334,19 +343,20 @@ Run a single test file:
 make test T=test/sql/read_exif_device.test
 ```
 
-| Test                         | What it checks                                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `read_exif_files.test`       | one row per matching file, `**` subfolders, the error when nothing matches, 3,000 files (two output batches) |
-| `read_exif_format.test`      | JPEG/PNG detection from the first bytes; a text file named `.jpg` gets `NULL` in every column                |
-| `read_exif_size.test`        | file size, and filtering on it                                                                               |
-| `read_exif_brand.test`       | the EXIF Make tag, and filtering by maker                                                                    |
-| `read_exif_device.test`      | camera model from JPEG and PNG EXIF, including EXIF past 64 KB; EXIF after PNG image data is not read        |
-| `read_exif_taken_at.test`    | capture time over change time, an unset camera clock gives `NULL`, comparing and grouping by time            |
-| `image_metadata.test`        | `image_metadata` on stored BLOBs, and that it equals `read_exif` for every test file                         |
-| `read_exif_dimensions.test`  | width and height from JPEG SOF and PNG IHDR, including a SOF segment that starts at exactly 64 KB            |
-| `read_exif_software.test`    | the EXIF Software tag in JPEG and PNG                                                                        |
-| `read_exif_c2pa.test`        | `has_c2pa` and `generator` for JPEG (APP11) and PNG (`caBX`), including a real Google AI image               |
-| `read_exif_source_type.test` | source type from C2PA and from XMP (JPEG and PNG), and finding AI images with `ILIKE`                        |
+| Test                         | What it checks                                                                                             |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `read_exif_files.test`       | one row per matching file, `**` subfolders, the error when nothing matches, 3,000 files on 1 and 8 threads |
+| `read_exif_format.test`      | JPEG/PNG detection from the first bytes; a text file named `.jpg` gets `NULL` in every column              |
+| `read_exif_size.test`        | file size, and filtering on it                                                                             |
+| `read_exif_brand.test`       | the EXIF Make tag, and filtering by maker                                                                  |
+| `read_exif_device.test`      | camera model from JPEG and PNG EXIF, including EXIF past 64 KB; EXIF after PNG image data is not read      |
+| `read_exif_taken_at.test`    | capture time over change time, an unset camera clock gives `NULL`, comparing and grouping by time          |
+| `read_exif_location.test`    | GPS position in decimal degrees, south and west negative; no fix or no hemisphere gives `NULL`             |
+| `image_metadata.test`        | `image_metadata` on stored BLOBs, and that it equals `read_exif` for every test file                       |
+| `read_exif_dimensions.test`  | width and height from JPEG SOF and PNG IHDR, including a SOF segment that starts at exactly 64 KB          |
+| `read_exif_software.test`    | the EXIF Software tag in JPEG and PNG                                                                      |
+| `read_exif_c2pa.test`        | `has_c2pa` and `generator` for JPEG (APP11) and PNG (`caBX`), including a real Google AI image             |
+| `read_exif_source_type.test` | source type from C2PA and from XMP (JPEG and PNG), and finding AI images with `ILIKE`                      |
 
 Temporary test files go to `/tmp/duckroom-unittest`; set `DUCKDB_TEST_TEMP_DIR_ROOT` to change that.
 

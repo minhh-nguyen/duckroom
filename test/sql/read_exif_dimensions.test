@@ -21,6 +21,10 @@ test/data/metadata/c2pa_edited.jpg	1024	683
 test/data/metadata/dates_changed_only.jpg	8	8
 test/data/metadata/dates_no_clock.jpg	8	8
 test/data/metadata/dates_original.jpg	8	8
+test/data/metadata/gps_no_fix.jpg	8	8
+test/data/metadata/gps_no_ref.jpg	8	8
+test/data/metadata/gps_north_east.jpg	8	8
+test/data/metadata/gps_south_west.jpg	8	8
 test/data/metadata/late_exif.jpg	8	8
 test/data/metadata/png_c2pa.png	2	2
 test/data/metadata/png_exif.png	2	2

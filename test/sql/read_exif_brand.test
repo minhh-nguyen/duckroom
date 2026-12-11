@@ -12,6 +12,10 @@ test/data/a.jpg	Apple	iPhone 15
 test/data/b.jpg	Canon	Canon EOS R6
 test/data/c.jpg	Apple	iPhone 11
 test/data/metadata/dates_original.jpg	Test Brand	NULL
+test/data/metadata/gps_no_fix.jpg	GPS Test	NULL
+test/data/metadata/gps_no_ref.jpg	GPS Test	NULL
+test/data/metadata/gps_north_east.jpg	GPS Test	NULL
+test/data/metadata/gps_south_west.jpg	GPS Test	NULL
 test/data/metadata/late_exif.jpg	Example	Late Header Cam
 
 # A typical filter: every photo from one maker, whatever the model

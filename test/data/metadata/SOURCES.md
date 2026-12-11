@@ -1,4 +1,4 @@
-# Test images for brand, dates, size, software, C2PA, source type and PNG metadata
+# Test images for brand, dates, location, size, software, C2PA, source type and PNG metadata
 
 | File                   | Source                                                                                                            | What it holds                                                                                        |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -16,6 +16,10 @@
 | `dates_changed_only.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF DateTime `2020:01:02 03:04:05` only |
 | `dates_no_clock.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF DateTimeOriginal `0000:00:00 00:00:00`, as written by a camera whose clock is not set |
 | `sof_after_64k.jpg` | made for this project from `ai_xmp_element.jpg` | APP2 padding so the segments after it, and the SOF segment with the image size, start at 64 KB |
+| `gps_north_east.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF Make `GPS Test` and a GPS IFD: 21° 1' 42.0" N, 105° 51' 15.6" E |
+| `gps_south_west.jpg` | made for this project from `ai_xmp_element.jpg` | a GPS IFD: 22° 54' 0" S, 43° 10' 48" W |
+| `gps_no_fix.jpg` | made for this project from `ai_xmp_element.jpg` | a GPS IFD whose coordinates have denominators of 0 |
+| `gps_no_ref.jpg` | made for this project from `ai_xmp_element.jpg` | GPS coordinates without the N/S and E/W tags |
 
 The two C2PA JPEG files are kept byte for byte as published; `png_c2pa.png` reuses the manifest
 of one of them. Their signatures are not checked by

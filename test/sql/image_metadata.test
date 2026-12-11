@@ -18,16 +18,16 @@ test/data/c.jpg	Apple	iPhone 11	2023-05-20 14:12:45	16
 test/data/no_exif.jpg	NULL	NULL	NULL	1456
 
 # metadata.* spreads the STRUCT into columns
-query IIIIIIIIIII
+query IIIIIIIIIIIII
 SELECT filename, metadata.* FROM (SELECT filename, image_metadata(content) AS metadata FROM images) WHERE metadata.device = 'iPhone 11' LIMIT 1
 ----
-test/data/c.jpg	Apple	iPhone 11	2023-05-20 14:12:45	16	12	jpeg	17.5.1	false	NULL	NULL
+test/data/c.jpg	Apple	iPhone 11	2023-05-20 14:12:45	NULL	NULL	16	12	jpeg	17.5.1	false	NULL	NULL
 
 # The result is a STRUCT with the metadata columns of read_exif, in the same order
 query I
 SELECT typeof(image_metadata(content)) FROM images LIMIT 1;
 ----
-STRUCT(brand VARCHAR, device VARCHAR, taken_at TIMESTAMP, width INTEGER, height INTEGER, format VARCHAR, software VARCHAR, has_c2pa BOOLEAN, source_type VARCHAR, generator VARCHAR)
+STRUCT(brand VARCHAR, device VARCHAR, taken_at TIMESTAMP, latitude DOUBLE, longitude DOUBLE, width INTEGER, height INTEGER, format VARCHAR, software VARCHAR, has_c2pa BOOLEAN, source_type VARCHAR, generator VARCHAR)
 
 # NULL in gives NULL out; bytes that are not an image give a STRUCT of NULLs, like read_exif
 query II
@@ -37,9 +37,9 @@ true	true
 
 # Every test file: image_metadata on its bytes equals read_exif on its path
 query II
-SELECT count(*) >= 21, count(*) FILTER (WHERE m IS DISTINCT FROM r) FROM (
+SELECT count(*) >= 25, count(*) FILTER (WHERE m IS DISTINCT FROM r) FROM (
 	SELECT image_metadata(b.content) AS m,
-	       {'brand': e.brand, 'device': e.device, 'taken_at': e.taken_at, 'width': e.width, 'height': e.height,
+	       {'brand': e.brand, 'device': e.device, 'taken_at': e.taken_at, 'latitude': e.latitude, 'longitude': e.longitude, 'width': e.width, 'height': e.height,
 	        'format': e.format, 'software': e.software, 'has_c2pa': e.has_c2pa, 'source_type': e.source_type,
 	        'generator': e.generator} AS r
 	FROM read_blob('test/data/**/*') b JOIN read_exif('test/data/**/*') e USING (filename));

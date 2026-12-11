@@ -5,6 +5,8 @@
 #include "duckdb/common/open_file_info.hpp"
 #include "duckdb/common/types/timestamp.hpp"
 
+#include <atomic>
+
 namespace duckdb {
 
 // Most JPEG metadata sits in the first 64 KB, so that is what we read first.
@@ -31,11 +33,11 @@ static Value ExifTimestamp(string text) {
 // The metadata columns, in order: read_exif returns them after filename and size, image_metadata as
 // the fields of a STRUCT. MetadataValues must list its values in this order.
 static child_list_t<LogicalType> MetadataColumns() {
-	return {{"brand", LogicalType::VARCHAR},       {"device", LogicalType::VARCHAR},
-	        {"taken_at", LogicalType::TIMESTAMP},  {"width", LogicalType::INTEGER},
-	        {"height", LogicalType::INTEGER},      {"format", LogicalType::VARCHAR},
-	        {"software", LogicalType::VARCHAR},    {"has_c2pa", LogicalType::BOOLEAN},
-	        {"source_type", LogicalType::VARCHAR}, {"generator", LogicalType::VARCHAR}};
+	return {
+	    {"brand", LogicalType::VARCHAR},    {"device", LogicalType::VARCHAR},      {"taken_at", LogicalType::TIMESTAMP},
+	    {"latitude", LogicalType::DOUBLE},  {"longitude", LogicalType::DOUBLE},    {"width", LogicalType::INTEGER},
+	    {"height", LogicalType::INTEGER},   {"format", LogicalType::VARCHAR},      {"software", LogicalType::VARCHAR},
+	    {"has_c2pa", LogicalType::BOOLEAN}, {"source_type", LogicalType::VARCHAR}, {"generator", LogicalType::VARCHAR}};
 }
 
 // Parses the bytes of an image (or its start) into `metadata` and returns its format ("" when not an image).
@@ -60,6 +62,8 @@ static vector<Value> MetadataValues(const string &format, const ImageMetadata &m
 	    text_or_null(metadata.make),
 	    text_or_null(metadata.model),
 	    ExifTimestamp(metadata.taken_at),
+	    metadata.has_location ? Value::DOUBLE(metadata.latitude) : Value(),
+	    metadata.has_location ? Value::DOUBLE(metadata.longitude) : Value(),
 	    pixels_or_null(metadata.width),
 	    pixels_or_null(metadata.height),
 	    text_or_null(format),
@@ -76,9 +80,18 @@ struct ReadExifBindData : public TableFunctionData {
 	vector<OpenFileInfo> file_infos;
 };
 
-// What changes while rows are produced: where we are in the file list.
+// What changes while rows are produced: the next file to read. Several threads run
+// ReadExifFunction at once and each takes the next file from here, so no file is read twice.
 struct ReadExifGlobalState : public GlobalTableFunctionState {
-	idx_t next_file = 0;
+	explicit ReadExifGlobalState(idx_t file_count) : file_count(file_count) {
+	}
+	std::atomic<idx_t> next_file {0};
+	const idx_t file_count;
+
+	// Up to one thread per file; DuckDB caps this at its own thread setting
+	idx_t MaxThreads() const override {
+		return file_count;
+	}
 };
 
 // Called once while the query is planned.
@@ -100,20 +113,25 @@ static unique_ptr<FunctionData> ReadExifBind(ClientContext &context, TableFuncti
 
 // Called once before the first row is produced.
 static unique_ptr<GlobalTableFunctionState> ReadExifInit(ClientContext &context, TableFunctionInitInput &input) {
-	return make_uniq<ReadExifGlobalState>();
+	return make_uniq<ReadExifGlobalState>(input.bind_data->Cast<ReadExifBindData>().file_infos.size());
 }
 
-// Called again and again; each call fills `output` with the next rows (at most STANDARD_VECTOR_SIZE).
-// The query ends when a call outputs 0 rows.
+// Called again and again, by several threads at once; each call fills `output` with the next rows
+// (at most STANDARD_VECTOR_SIZE). A thread stops when its call outputs 0 rows. Rows come out in no
+// fixed order: use ORDER BY when the order matters.
 static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p, DataChunk &output) {
 	auto &bind_data = data_p.bind_data->Cast<ReadExifBindData>();
 	auto &state = data_p.global_state->Cast<ReadExifGlobalState>();
-
 	auto &fs = FileSystem::GetFileSystem(context);
 
 	idx_t count = 0;
-	while (state.next_file < bind_data.file_infos.size() && count < STANDARD_VECTOR_SIZE) {
-		auto &file = bind_data.file_infos[state.next_file];
+	while (count < STANDARD_VECTOR_SIZE) {
+		// Take the next file; fetch_add hands each number to exactly one thread
+		idx_t file_index = state.next_file.fetch_add(1);
+		if (file_index >= state.file_count) {
+			break;
+		}
+		auto &file = bind_data.file_infos[file_index];
 		auto handle = fs.OpenFile(file, FileFlags::FILE_FLAGS_READ);
 		idx_t file_size = handle->GetFileSize();
 
@@ -142,7 +160,6 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 			output.data[i + 2].Append(values[i]);
 		}
 
-		state.next_file++;
 		count++;
 	}
 }

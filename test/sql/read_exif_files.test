@@ -25,8 +25,9 @@ SELECT * FROM read_exif('test/data/no_such_folder/*.jpg');
 ----
 No files found that match the pattern
 
-# One output chunk holds at most STANDARD_VECTOR_SIZE (2048) rows, so 3000 files need two calls
-# of the table function: 2048 rows, then 952 rows. Every file appears, and none appears twice.
+# One output chunk holds at most STANDARD_VECTOR_SIZE (2048) rows, so 3000 files need several calls
+# of the table function. With one thread and with many, every file appears once: none is read twice
+# or skipped, and both give the same rows.
 loop i 0 3000
 
 statement ok
@@ -34,7 +35,27 @@ COPY (SELECT {i} AS i) TO '{TEST_DIR}/read_exif_many_{i}.jpg' (FORMAT csv);
 
 endloop
 
+statement ok
+SET threads = 1;
+
 query II
 SELECT count(*), count(DISTINCT filename) FROM read_exif('{TEST_DIR}/read_exif_many_*.jpg');
 ----
 3000	3000
+
+statement ok
+CREATE TABLE one_thread AS SELECT * FROM read_exif('test/data/**/*');
+
+statement ok
+SET threads = 8;
+
+query II
+SELECT count(*), count(DISTINCT filename) FROM read_exif('{TEST_DIR}/read_exif_many_*.jpg');
+----
+3000	3000
+
+query I
+SELECT count(*) FROM ((FROM one_thread EXCEPT FROM read_exif('test/data/**/*'))
+                      UNION ALL (FROM read_exif('test/data/**/*') EXCEPT FROM one_thread));
+----
+0

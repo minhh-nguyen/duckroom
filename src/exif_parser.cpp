@@ -100,16 +100,52 @@ static void ReadAsciiEntry(const uint8_t *tiff, idx_t size, idx_t entry, bool li
 	SetText(text, length, out);
 }
 
+// Tags that are collected over several IFDs before they become fields of ImageMetadata.
+struct TiffTags {
+	string date_time;      // DateTime (0x0132) in IFD0
+	string latitude_ref;   // "N" or "S"
+	string longitude_ref;  // "E" or "W"
+	double latitude = -1;  // degrees, without a sign; -1 when not found
+	double longitude = -1; // degrees, without a sign; -1 when not found
+};
+
+// The three kinds of IFD we read. IFD0 points to the other two.
+enum class IfdKind { IFD0, EXIF, GPS };
+
+// Reads a GPS coordinate: three RATIONALs (type 5), degrees, minutes and seconds, each a 4-byte
+// numerator and a 4-byte denominator. 21 deg 1 min 42 s is 21 + 1/60 + 42/3600 = 21.028333.
+static void ReadCoordinate(const uint8_t *tiff, idx_t size, idx_t entry, bool little_endian, double &out) {
+	if (ReadU16(tiff, entry + 2, little_endian) != 5 || ReadU32(tiff, entry + 4, little_endian) != 3) {
+		return;
+	}
+	idx_t offset = ReadU32(tiff, entry + 8, little_endian);
+	if (offset > size || size - offset < 24) {
+		return;
+	}
+	double degrees = 0;
+	for (idx_t part = 0; part < 3; part++) {
+		uint32_t numerator = ReadU32(tiff, offset + part * 8, little_endian);
+		uint32_t denominator = ReadU32(tiff, offset + part * 8 + 4, little_endian);
+		if (denominator == 0) {
+			return; // written by some devices when they have no position
+		}
+		static const double UNIT[3] = {1, 60, 3600};
+		degrees += double(numerator) / denominator / UNIT[part];
+	}
+	out = degrees;
+}
+
 // Reads the tags we use from one IFD (a table of tags) of a TIFF block. An IFD starts with the
 // number of entries (2 bytes), then 12 bytes per entry: tag (2), type (2), count (4), value or
-// offset of the value (4). IFD0 holds the camera tags and points to the Exif IFD (0x8769), which
-// holds the capture time.
-static void ReadIfd(const uint8_t *tiff, idx_t size, idx_t ifd, bool little_endian, bool is_exif_ifd,
-                    ImageMetadata &result, string &date_time) {
+// offset of the value (4). IFD0 holds the camera tags and points to the Exif IFD (0x8769), with the
+// capture time, and to the GPS IFD (0x8825), with the position.
+static void ReadIfd(const uint8_t *tiff, idx_t size, idx_t ifd, bool little_endian, IfdKind kind, ImageMetadata &result,
+                    TiffTags &tags) {
 	if (ifd > size || size - ifd < 2) {
 		return;
 	}
 	idx_t exif_ifd = 0;
+	idx_t gps_ifd = 0;
 	idx_t entry_count = ReadU16(tiff, ifd, little_endian);
 	for (idx_t i = 0; i < entry_count; i++) {
 		idx_t entry = ifd + 2 + i * 12;
@@ -117,9 +153,19 @@ static void ReadIfd(const uint8_t *tiff, idx_t size, idx_t ifd, bool little_endi
 			break; // the IFD runs past the end of the data
 		}
 		uint16_t tag = ReadU16(tiff, entry, little_endian);
-		if (is_exif_ifd) {
+		if (kind == IfdKind::EXIF) {
 			if (tag == 0x9003) { // DateTimeOriginal: when the photo was taken
 				ReadAsciiEntry(tiff, size, entry, little_endian, result.taken_at);
+			}
+		} else if (kind == IfdKind::GPS) {
+			if (tag == 0x0001) {
+				ReadAsciiEntry(tiff, size, entry, little_endian, tags.latitude_ref);
+			} else if (tag == 0x0002) {
+				ReadCoordinate(tiff, size, entry, little_endian, tags.latitude);
+			} else if (tag == 0x0003) {
+				ReadAsciiEntry(tiff, size, entry, little_endian, tags.longitude_ref);
+			} else if (tag == 0x0004) {
+				ReadCoordinate(tiff, size, entry, little_endian, tags.longitude);
 			}
 		} else if (tag == 0x010F) {
 			ReadAsciiEntry(tiff, size, entry, little_endian, result.make);
@@ -128,14 +174,19 @@ static void ReadIfd(const uint8_t *tiff, idx_t size, idx_t ifd, bool little_endi
 		} else if (tag == 0x0131) {
 			ReadAsciiEntry(tiff, size, entry, little_endian, result.software);
 		} else if (tag == 0x0132) { // DateTime: when the file was last changed
-			ReadAsciiEntry(tiff, size, entry, little_endian, date_time);
+			ReadAsciiEntry(tiff, size, entry, little_endian, tags.date_time);
 		} else if (tag == 0x8769) {
 			exif_ifd = ReadU32(tiff, entry + 8, little_endian);
+		} else if (tag == 0x8825) {
+			gps_ifd = ReadU32(tiff, entry + 8, little_endian);
 		}
 	}
 	// Followed only from IFD0, so a damaged file cannot make us loop
 	if (exif_ifd != 0) {
-		ReadIfd(tiff, size, exif_ifd, little_endian, true, result, date_time);
+		ReadIfd(tiff, size, exif_ifd, little_endian, IfdKind::EXIF, result, tags);
+	}
+	if (gps_ifd != 0) {
+		ReadIfd(tiff, size, gps_ifd, little_endian, IfdKind::GPS, result, tags);
 	}
 }
 
@@ -150,11 +201,21 @@ static void ReadTiffTags(const uint8_t *tiff, idx_t size, ImageMetadata &result)
 	if (ReadU16(tiff, 2, little_endian) != 42) {
 		return;
 	}
-	string date_time;
-	ReadIfd(tiff, size, ReadU32(tiff, 4, little_endian), little_endian, false, result, date_time);
+	TiffTags tags;
+	ReadIfd(tiff, size, ReadU32(tiff, 4, little_endian), little_endian, IfdKind::IFD0, result, tags);
 	// The capture time is what people search by; the change time is the best guess without it
 	if (result.taken_at.empty()) {
-		result.taken_at = date_time;
+		result.taken_at = tags.date_time;
+	}
+	// South and west are negative. Without its hemisphere a coordinate could be on either side, and a
+	// value out of range is damaged, so both count as no position.
+	bool north = tags.latitude_ref == "N";
+	bool east = tags.longitude_ref == "E";
+	if ((north || tags.latitude_ref == "S") && (east || tags.longitude_ref == "W") && tags.latitude >= 0 &&
+	    tags.latitude <= 90 && tags.longitude >= 0 && tags.longitude <= 180) {
+		result.has_location = true;
+		result.latitude = north ? tags.latitude : -tags.latitude;
+		result.longitude = east ? tags.longitude : -tags.longitude;
 	}
 }
 

@@ -1,0 +1,34 @@
+# name: test/sql/read_exif_location.test
+# description: latitude and longitude come from the EXIF GPS IFD, in decimal degrees, south and west negative
+# group: [sql]
+
+require duckroom
+
+# Every test image with a position; checked against Apple ImageIO
+# gps_north_east.jpg: 21 deg 1' 42.0" N, 105 deg 51' 15.6" E (Hanoi)
+# gps_south_west.jpg: 22 deg 54' 0" S, 43 deg 10' 48" W (Rio de Janeiro)
+query III
+SELECT filename, round(latitude, 6), round(longitude, 6) FROM read_exif('test/data/**/*') WHERE latitude IS NOT NULL ORDER BY filename;
+----
+test/data/metadata/gps_north_east.jpg	21.028333	105.854333
+test/data/metadata/gps_south_west.jpg	-22.9	-43.18
+
+# gps_no_fix.jpg has denominators of 0, written by some devices without a position fix
+# gps_no_ref.jpg has coordinates but no N/S or E/W tag, so the hemisphere is unknown
+query III
+SELECT filename, latitude, longitude FROM read_exif('test/data/metadata/gps_no_*.jpg') ORDER BY filename;
+----
+test/data/metadata/gps_no_fix.jpg	NULL	NULL
+test/data/metadata/gps_no_ref.jpg	NULL	NULL
+
+# A photo with EXIF but no GPS IFD
+query II
+SELECT latitude, longitude FROM read_exif('test/data/a.jpg');
+----
+NULL	NULL
+
+# A typical filter: photos taken inside a box around Hanoi
+query I
+SELECT filename FROM read_exif('test/data/**/*') WHERE latitude BETWEEN 20.9 AND 21.1 AND longitude BETWEEN 105.7 AND 105.9;
+----
+test/data/metadata/gps_north_east.jpg

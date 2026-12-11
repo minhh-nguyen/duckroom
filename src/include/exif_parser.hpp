@@ -17,6 +17,10 @@ struct ImageMetadata {
 	string model;
 	//! EXIF DateTimeOriginal (0x9003), else DateTime (0x0132), as written: "YYYY:MM:DD HH:MM:SS"
 	string taken_at;
+	//! EXIF GPS position in decimal degrees, south and west negative; only set when has_location
+	bool has_location = false;
+	double latitude = 0;
+	double longitude = 0;
 	//! Image size in pixels, from the JPEG SOF segment or the PNG IHDR chunk; 0 when not found
 	uint32_t width = 0;
 	uint32_t height = 0;
