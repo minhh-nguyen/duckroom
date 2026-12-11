@@ -7,7 +7,7 @@ Set FontSize 16
 Set Width 1400
 Set Height 720
 Set Padding 20
-Set TypingSpeed 35ms
+Set TypingSpeed 12ms
 Set Theme "Catppuccin Mocha"
 
 # DuckDB switches to a plain "agent" output when AI_AGENT is set; the demo wants the normal shell.
@@ -18,37 +18,51 @@ Show
 
 Type "./build/release/duckdb -unsigned"
 Enter
-Sleep 1s
-
+Sleep 500ms
 Type "LOAD 'build/release/extension/duckroom/duckroom.duckdb_extension';"
 Enter
-Sleep 1s
-
-Type "SELECT filename, brand, device, taken_at, width, height, format FROM read_exif('test/data/*') WHERE format IS NOT NULL ORDER BY filename;"
-Enter
-Sleep 4s
+Sleep 500ms
 
 # Ctrl+L clears the DuckDB shell screen between scenes
+Type "-- Camera, time and size"
+Enter
+Type "SELECT filename, brand, device, taken_at, width, height, format FROM read_exif('test/data/*') WHERE format IS NOT NULL ORDER BY 1;"
+Enter
+Sleep 3s
+
 Ctrl+L
-Type "-- Where were they taken? (GPS, south and west negative)"
+Type "-- Camera settings"
 Enter
-Type "SELECT filename, round(latitude, 4) AS latitude, round(longitude, 4) AS longitude FROM read_exif('test/data/**/*') WHERE latitude IS NOT NULL ORDER BY filename;"
+Type "SELECT filename, iso, f_number, '1/' || round(1 / exposure_time)::INT AS shutter, focal_length, flash, orientation FROM read_exif('test/data/**/*') WHERE iso IS NOT NULL ORDER BY 1;"
 Enter
-Sleep 4s
+Sleep 3s
+
+Ctrl+L
+Type "-- Where, and when in UTC"
+Enter
+Type "SELECT filename, taken_at, taken_at_utc, round(latitude, 4) AS lat, round(longitude, 4) AS lon, altitude FROM read_exif('test/data/**/*') WHERE latitude IS NOT NULL OR taken_at_utc IS NOT NULL ORDER BY 1;"
+Enter
+Sleep 3s
+
+Ctrl+L
+Type "-- Title, author and keywords from XMP"
+Enter
+Type "SELECT filename, title, author, keywords FROM read_exif('test/data/**/*') WHERE title IS NOT NULL ORDER BY 1;"
+Enter
+Sleep 3s
 
 Ctrl+L
 Type "-- Which images say they were made with AI?"
 Enter
-Type "SELECT filename, has_c2pa, source_type, generator FROM read_exif('test/data/**/*') WHERE source_type ILIKE '%trainedAlgorithmicMedia' ORDER BY filename;"
+Type "SELECT filename, has_c2pa, source_type, generator FROM read_exif('test/data/**/*') WHERE source_type ILIKE '%trainedAlgorithmicMedia' ORDER BY 1;"
 Enter
-Sleep 5s
+Sleep 3s
 
 Ctrl+L
-Type "-- Images stored inside DuckDB as BLOBs: image_metadata reads the same fields"
+Type "-- Images stored inside DuckDB as BLOBs"
 Enter
 Type "CREATE TABLE images AS SELECT filename, content FROM read_blob('test/data/*.jpg');"
 Enter
-Sleep 1s
-Type "SELECT filename, image_metadata(content).device AS device, image_metadata(content).taken_at AS taken_at FROM images ORDER BY filename;"
+Type "SELECT filename, image_metadata(content).device AS device, image_metadata(content).lens AS lens FROM images ORDER BY 1;"
 Enter
-Sleep 6s
+Sleep 4s

@@ -13,7 +13,7 @@ SELECT filename, source_type FROM read_exif('~/Downloads/**/*')
 WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 ```
 
-![duckroom in the DuckDB shell: camera, time and size of the test images, where they were taken, the images that declare AI, and image_metadata on images stored as BLOBs](docs/demo.gif)
+![duckroom in the DuckDB shell, six queries on the test images: camera, time and size; camera settings; position and time in UTC; XMP title, author and keywords; the images that declare AI; and image_metadata on images stored as BLOBs](docs/demo.gif)
 
 > [!NOTE]
 > This is an early, work-in-progress project. It reads JPEG and PNG files only, and the metadata
@@ -43,7 +43,7 @@ row per matching file:
 | `f_number`          | `DOUBLE`    | the aperture as an f-number (EXIF 0x829D), e.g. `1.8` for f/1.8; `NULL` if none                                                                                                                           |
 | `exposure_time`     | `DOUBLE`    | the exposure time in seconds (EXIF 0x829A), e.g. `0.004` for 1/250 s; `NULL` if none                                                                                                                      |
 | `focal_length`      | `DOUBLE`    | the focal length in millimeters (EXIF 0x920A), e.g. `4.25`; `NULL` if none                                                                                                                                |
-| `focal_length_35mm` | `INTEGER`   | the same as a 35 mm film equivalent (EXIF 0xA405), e.g. `26`; `NULL` if none                                                                                                                              |
+| `focal_length_35mm` | `INTEGER`   | the same as a 35 mm film equivalent (EXIF 0xA405), e.g. `75` for a 50 mm lens on a smaller sensor; `NULL` if none                                                                                         |
 | `flash`             | `BOOLEAN`   | whether the flash fired (bit 0 of EXIF `Flash`, 0x9209); `NULL` if the file does not say                                                                                                                  |
 | `format`            | `VARCHAR`   | `jpeg` or `png`, detected from the file's first bytes; `NULL` for any other file                                                                                                                          |
 | `software`          | `VARCHAR`   | the program that wrote the file, from the EXIF `Software` tag (0x0131), e.g. `Adobe Photoshop 24.1`; `NULL` if there is none                                                                              |
@@ -399,18 +399,18 @@ Temporary test files go to `/tmp/duckroom-unittest`; set `DUCKDB_TEST_TEMP_DIR_R
 
 ## Project layout
 
-| Path                         | Contents                                                                                |
-| ---------------------------- | --------------------------------------------------------------------------------------- |
-| `src/read_exif.cpp`          | the `read_exif` table function: globbing, reading files on several threads, output rows |
-| `src/image_metadata.cpp`     | the `image_metadata` scalar function, for images stored as BLOBs                        |
-| `src/metadata_columns.cpp`   | the metadata columns both functions return: names, types and SQL values                 |
-| `src/exif_parser.cpp`        | format detection, and the walk over JPEG segments and PNG chunks; no file or SQL code   |
-| `src/tiff_reader.cpp`        | EXIF tags in a TIFF block: camera, time, GPS, exposure                                  |
-| `src/xmp_reader.cpp`         | XMP packets: source type, title, author, keywords                                       |
-| `src/c2pa_reader.cpp`        | C2PA manifests (Content Credentials): source type and generator                         |
-| `src/duckroom_extension.cpp` | extension entry point; registers the functions                                          |
-| `test/sql/`, `test/data/`    | SQL tests and test images                                                               |
-| `docs/`                      | `demo.tape` and the `demo.gif` it records; `UPDATING.md`, how to move to a new DuckDB   |
+| Path                         | Contents                                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| `src/read_exif.cpp`          | the `read_exif` table function: globbing, reading files on several threads, output rows          |
+| `src/image_metadata.cpp`     | the `image_metadata` scalar function, for images stored as BLOBs                                 |
+| `src/metadata_columns.cpp`   | the metadata columns both functions return: names, types and SQL values, such as the time in UTC |
+| `src/exif_parser.cpp`        | format detection, and the walk over JPEG segments and PNG chunks; no file or SQL code            |
+| `src/tiff_reader.cpp`        | EXIF tags in a TIFF block: camera, lens, time and its offset, GPS, exposure, flash               |
+| `src/xmp_reader.cpp`         | XMP packets: source type, title, author, keywords                                                |
+| `src/c2pa_reader.cpp`        | C2PA manifests (Content Credentials): source type and generator                                  |
+| `src/duckroom_extension.cpp` | extension entry point; registers the functions                                                   |
+| `test/sql/`, `test/data/`    | SQL tests and test images                                                                        |
+| `docs/`                      | `demo.tape` and the `demo.gif` it records; `UPDATING.md`, how to move to a new DuckDB            |
 
 ## License
 
