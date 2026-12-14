@@ -35,6 +35,28 @@ SELECT image_metadata(NULL) IS NULL, image_metadata('not an image'::BLOB).format
 ----
 true	true
 
+# NULLs, very short BLOBs and images in one column: a filter or a join that drops or repeats rows
+# must not shift the results to another row
+statement ok
+CREATE TABLE mixed AS SELECT * FROM (VALUES
+	(1, NULL::BLOB), (2, 'short'::BLOB), (3, (SELECT content FROM images WHERE filename = 'test/data/a.jpg')),
+	(4, ''::BLOB), (5, NULL::BLOB), (6, (SELECT content FROM images WHERE filename = 'test/data/b.jpg'))) t(id, content);
+
+query IIII
+SELECT id, copy, image_metadata(content) IS NULL, image_metadata(content).width
+FROM mixed JOIN range(2) r(copy) ON true WHERE id <> 2 ORDER BY id, copy;
+----
+1	0	true	NULL
+1	1	true	NULL
+3	0	false	16
+3	1	false	16
+4	0	false	NULL
+4	1	false	NULL
+5	0	true	NULL
+5	1	true	NULL
+6	0	false	12
+6	1	false	12
+
 # Every test file: image_metadata on its bytes equals read_exif on its path, in every column.
 # EXCEPT both ways finds any row that differs; it treats two NULLs as equal.
 statement ok
