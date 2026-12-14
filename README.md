@@ -13,7 +13,7 @@ SELECT filename, source_type FROM read_exif('~/Downloads/**/*')
 WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 ```
 
-![duckroom in the DuckDB shell, six queries on the test images: camera, time and size; camera settings; position and time in UTC; XMP title, author and keywords; the images that declare AI; and image_metadata on images stored as BLOBs](docs/demo.gif)
+![duckroom in the DuckDB shell: install from the community repository, then queries on the test images for file size, format and dimensions; camera, lens and software; capture settings; time zone and GPS; XMP title, author and keywords; C2PA and AI source labels; and image_metadata on images stored as BLOBs](docs/demo.gif)
 
 > [!NOTE]
 > This is an early, work-in-progress project. It reads JPEG and PNG files only, and the metadata
@@ -241,8 +241,15 @@ This produces:
 
 ## Running
 
-Start the shell built above and load the extension file. The extension is not signed, so the shell
-needs `-unsigned`:
+The extension is published in DuckDB's community repository. With DuckDB v2.0.1:
+
+```sql
+INSTALL duckroom FROM community;
+LOAD duckroom;
+```
+
+To run a local build instead, start the shell built above and load the extension file. It is not
+signed, so the shell needs `-unsigned`:
 
 ```sh
 ./build/release/duckdb -unsigned
