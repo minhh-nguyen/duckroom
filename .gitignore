@@ -15,3 +15,4 @@ vcpkg/
 .*/
 python/beans/
 python/data/
+.env
