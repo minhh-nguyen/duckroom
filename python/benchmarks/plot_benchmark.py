@@ -2,7 +2,7 @@
 
 From the python folder, after `uv sync`:
 
-    .venv/bin/python benchmarks/plot_benchmark.py benchmarks/results/beans-local
+    .venv/bin/python benchmarks/plot_benchmark.py benchmarks/results/<dataset-name>-local
 
 Writes report.png into that folder. Every number comes from comparison.csv; the one thing computed
 here is the running total of the last panel, which its axis says.

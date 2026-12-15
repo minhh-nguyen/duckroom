@@ -47,6 +47,12 @@ BATCH = 32
 SIZE = 224
 SEED = 0
 
+# Set from the command line: datasets do not name their columns the same everywhere.
+image_column = "image.bytes"
+label_column = "labels"
+min_width = 200
+row_group_size = 100
+
 Row = tuple[int, bytes, int]
 Raw = list[tuple[str, int, str, str, str, int, float]]
 
@@ -105,22 +111,22 @@ def fetch(
     wanted = ", ".join(map(str, ids))
     if layout == "original":
         sql = (
-            "SELECT file_row_number, image.bytes, labels "
+            f"SELECT file_row_number, {image_column}, {label_column} "
             + f"FROM read_parquet('{file}', file_row_number = true) "
             + f"WHERE file_row_number IN ({wanted})"
         )
     else:
-        sql = f"SELECT id, image.bytes, labels FROM '{file}' WHERE id IN ({wanted})"
+        sql = f"SELECT id, {image_column}, {label_column} FROM '{file}' WHERE id IN ({wanted})"
     return con.execute(sql).fetchall()
 
 
 def filter_sql(layout: str, file: str) -> str:
-    width = "image_metadata(image.bytes).width" if layout == "original" else "width"
-    return f"SELECT count(*) FROM '{file}' WHERE {width} >= 200"
+    width = f"image_metadata({image_column}).width" if layout == "original" else "width"
+    return f"SELECT count(*) FROM '{file}' WHERE {width} >= {min_width}"
 
 
 def label_sql(file: str) -> str:
-    return f"SELECT labels, count(*) FROM '{file}' GROUP BY labels ORDER BY labels"
+    return f"SELECT {label_column}, count(*) FROM '{file}' GROUP BY {label_column} ORDER BY {label_column}"
 
 
 def decode(blob: bytes) -> np.ndarray:
@@ -182,7 +188,7 @@ def measure_time(
                         "ms",
                         1,
                         lambda: con.execute(
-                            f"SELECT image.bytes, labels FROM '{file}'"
+                            f"SELECT {image_column}, {label_column} FROM '{file}'"
                         ).fetchall(),
                     ),
                     (
@@ -310,11 +316,36 @@ STATS: tuple[Callable[[list[float]], float], ...] = (statistics.median, min, max
 
 
 def main() -> None:
+    global image_column, label_column, min_width, row_group_size
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("file", type=Path, help="original parquet file")
     _ = parser.add_argument("--out", type=Path, required=True, help="folder for CSVs")
     _ = parser.add_argument("--reps", type=int, default=10)
+    _ = parser.add_argument(
+        "--image",
+        default=image_column,
+        help="image column, e.g. img.bytes (default: image.bytes)",
+    )
+    _ = parser.add_argument(
+        "--label", default=label_column, help="label column (default: labels)"
+    )
+    _ = parser.add_argument(
+        "--filter-width",
+        type=int,
+        default=min_width,
+        help="minimum width for the filter workload (default: 200)",
+    )
+    _ = parser.add_argument(
+        "--row-group-size",
+        type=int,
+        default=row_group_size,
+        help="rows per row group written by optimize() (default: 100)",
+    )
     args = parser.parse_args()
+    image_column = cast(str, args.image)
+    label_column = cast(str, args.label)
+    min_width = cast(int, args.filter_width)
+    row_group_size = cast(int, args.row_group_size)
     source = cast(Path, args.file).expanduser()
     out = cast(Path, args.out)
     reps = cast(int, args.reps)
@@ -324,13 +355,19 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         for rep in range(-1, reps):
             target = Path(temporary) / f"run{rep}"
-            elapsed = timed(lambda target=target: optimize(source, out=target))
+            elapsed = timed(
+                lambda target=target: optimize(
+                    source, out=target, row_group_size=row_group_size
+                )
+            )
             if rep >= 0:
                 raw.append(
                     ("run_optimize", cores, "optimized", "time", "ms", rep, elapsed)
                 )
             shutil.rmtree(target)
-        optimized = optimize(source, out=Path(temporary) / "optimized").files[0]
+        optimized = optimize(
+            source, out=Path(temporary) / "optimized", row_group_size=row_group_size
+        ).files[0]
         no_index = Path(temporary) / "no_index.parquet"
         table = pq.read_table(optimized)  # pyright: ignore[reportUnknownMemberType]
         # Same writer settings as optimize(), except for the index.
@@ -339,7 +376,7 @@ def main() -> None:
             no_index,
             compression="none",
             use_dictionary=False,
-            row_group_size=100,
+            row_group_size=row_group_size,
             write_page_index=False,
             data_page_size=1,
             write_batch_size=1,
@@ -370,7 +407,7 @@ def main() -> None:
         for rep in range(reps):
             con = open_connection(cores)
             kept: list[tuple[bytes, int]] = []
-            sql = f"SELECT image.bytes, labels FROM '{source}'"
+            sql = f"SELECT {image_column}, {label_column} FROM '{source}'"
             elapsed = timed(lambda: kept.extend(con.execute(sql).fetchall()))
             raw.append(
                 ("load_all_to_ram_once", cores, "original", "time", "ms", rep, elapsed)
@@ -424,9 +461,10 @@ def main() -> None:
             ["pillow", PIL.__version__],
             ["batch_size", BATCH],
             ["batches_per_epoch", len(batches)],
+            ["filter_width", min_width],
             ["decode_size", f"{SIZE}x{SIZE}"],
             ["decode_processes", 1],
-            ["row_group_size", 100],
+            ["row_group_size", row_group_size],
             ["repeats", reps],
             ["seed", SEED],
             ["os_page_cache", "warm"],
