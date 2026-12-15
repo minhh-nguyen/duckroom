@@ -13,3 +13,5 @@ python/uv.lock
 compile_commands.json
 vcpkg/
 .*/
+python/beans/
+python/beans/

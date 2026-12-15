@@ -1,0 +1,7 @@
+{
+  "include": ["python"],
+  "exclude": ["duckdb", "vcpkg", "build", "extension-ci-tools"],
+  "venvPath": "python",
+  "venv": ".venv",
+  "pythonVersion": "3.15",
+}
