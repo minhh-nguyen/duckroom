@@ -41,6 +41,7 @@ from PIL import Image
 
 from duckroom import optimize
 from duckroom.connection import connect
+from duckroom.optimize import statistics_columns
 
 LAYOUTS: tuple[str, ...] = ("original", "optimized_no_page_index", "optimized")
 BATCH = 32
@@ -383,7 +384,7 @@ def main() -> None:
             write_page_index=False,
             # Without this, every image is stored three times (value, min, max), which
             # inflates this layout only, and hides what the page index alone brings.
-            write_statistics=optimize.statistics_columns(table.schema),
+            write_statistics=statistics_columns(table.schema),
             data_page_size=1,
             write_batch_size=1,
         )

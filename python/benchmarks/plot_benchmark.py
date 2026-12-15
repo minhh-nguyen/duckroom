@@ -299,8 +299,9 @@ def main() -> None:
         frameon=False,
         fontsize=11,
     )
+    dataset = folder.name.removesuffix("-local").replace("-", " ")
     figure.suptitle(
-        "duckroom optimize(): local benchmark on beans",
+        f"duckroom optimize(): local benchmark on {dataset}",
         y=0.985,
         fontsize=15,
         fontweight="bold",
