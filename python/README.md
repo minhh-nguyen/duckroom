@@ -1,8 +1,7 @@
 # duckroom for Python
 
-Report what is in a local parquet image dataset, and rewrite it so that single images are cheap to
-read, without decoding any image. This is an early version: only `audit()` and `optimize()` exist,
-and it is not on PyPI yet.
+Report what is in a local parquet image dataset, choose images with SQL or plain Python, and read
+them without decoding the others. This is an early version, and it is not on PyPI yet.
 
 ## `audit()`
 
@@ -38,6 +37,70 @@ and `WHERE id IN (...)` can fetch a few images without the whole row group.
 - It writes one split per call. Several splits can share one `out` folder.
 - It stops with an error if `out` already has files of that split; it never overwrites them.
 - It stops with an error if the input already has a column with one of the new names.
+- The new files are about the size of the input (1–17% larger in our runs), so the dataset takes
+  about twice the disk if the original stays.
+
+## `index()`
+
+```python
+path = duckroom.index("pet/data", out="pet.index.parquet")
+```
+
+`index()` writes one small parquet file with one row per image: `id`, `file`, `split`, the label
+column (if there is one), `size`, `md5`, `width`, `height`, `format`, `device` and `source_type`. It
+keeps no image bytes. It reads the original files only, and every split goes into the same index.
+Pass `image=`, `label=` or `classes=` when the columns or class names found automatically are wrong.
+
+- `out` must not exist yet; the call stops with an error instead of overwriting it.
+- The original files are recorded by path (relative to the index), size and a checksum of their
+  footer. `open()` stops with an error if one of them is missing or changed.
+- The index is a normal parquet file, so plain SQL works on it without the extension:
+
+```sql
+SELECT format, count(*) FROM read_parquet('pet.index.parquet') GROUP BY format;
+```
+
+## `open()`
+
+```python
+images = duckroom.open("pet.index.parquet")
+
+train = images.filter(split="train", min_width=256, min_height=256)
+print(len(train))     # number of images left
+print(train.ids)      # their ids in the original dataset, sorted
+print(train.labels)   # their labels, in the same order
+print(train[0])       # the bytes of the first image left
+```
+
+| Method or property            | What it does                                                    |
+| ----------------------------- | --------------------------------------------------------------- |
+| `filter(...)`                 | Keep the images that meet every condition given                 |
+| `where("width > 2 * height")` | The same as `filter`, with a SQL condition on the index columns |
+| `drop_duplicates()`           | Keep the first of several byte-identical images (same `md5`)    |
+| `sample(n, seed=0)`           | Choose `n` random images; the same seed gives the same images   |
+| `fetch([0, 5, 9])`            | The bytes of several images, at these positions, in this order  |
+| `len(images)`                 | Number of images left                                           |
+| `images[0]`                   | The bytes of one image; a negative position counts from the end |
+| `images.ids`                  | Ids in the original dataset, sorted                             |
+| `images.labels`               | Labels, in the same order as `ids`                              |
+
+Conditions of `filter()`: `split`, `label`, `min_width`, `min_height`, `min_size`, `format`,
+`device`. `label` takes a class name or its number.
+
+- Every call returns a new selection and leaves the old one unchanged, so calls can be chained.
+- The index counts **inside** the selection: `train[0]` is the first image left, and `train.ids[0]`
+  is its id in the original dataset.
+- An unknown split or label, or a class number outside the classes, is an error that lists the valid
+  values. It is never an empty result.
+- An image without a readable width does not pass `min_width`, and one without a height does not pass
+  `min_height`.
+- `where()` puts its text into the query as it is. Never pass text from strangers.
+- Values given to `filter()` go to DuckDB as query parameters, never into the SQL text.
+- An image that is `NULL` in the original files raises an error when it is read.
+
+**Reading is slow in this version.** `images[i]` and `fetch()` read through DuckDB from the original
+files. They return the right bytes, but DuckDB reads a whole row group to get one image. A faster
+path that reads only the needed page is the next step; see `docs/index-plan.md`.
 
 ## Setup
 
@@ -57,10 +120,13 @@ DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension
   python -m pytest tests -q
 ```
 
-Only the tests of `optimize()`:
+One file only, for example the selection tests:
 
 ```sh
 DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension \
   uv run --no-project --with duckdb==2.0.1 --with pytest --with pyarrow \
-  python -m pytest tests/test_optimize.py -x -q
+  python -m pytest tests/test_selection.py -x -q
 ```
+
+The test files are `test_audit.py`, `test_index.py`, `test_optimize.py` and `test_selection.py`.
+Tests that use Pet or CIFAR-10 are skipped when the dataset is not downloaded in `data/`.
