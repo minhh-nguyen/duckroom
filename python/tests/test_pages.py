@@ -9,7 +9,15 @@ import pyarrow.parquet as pq
 import pytest
 
 from duckroom.index import index
-from duckroom.pages import fragment_starts, locate, read_image
+from duckroom.pages import (
+    Location,
+    Page,
+    UnknownLayoutError,
+    fragment_starts,
+    locate,
+    locate_in_page,
+    read_image,
+)
 from duckroom.selection import Selection
 from duckroom.selection import open as open_index
 
@@ -124,6 +132,42 @@ def test_the_places_are_in_the_index_for_sql(tmp_path: Path) -> None:
     assert rows == [(len(IMAGES), len(IMAGES) - 1)]
 
 
+@pytest.mark.parametrize(
+    ("payload", "raw_size"),
+    [(b"", 4), (b"\x05\x00\x00\x00x", 5)],
+    ids=["truncated-payload", "value-longer-than-page"],
+)
+def test_a_truncated_or_invalid_page_payload_is_rejected(
+    payload: bytes, raw_size: int
+) -> None:
+    found: dict[str, Location] = {}
+    with pytest.raises(UnknownLayoutError):
+        locate_in_page(
+            payload,
+            Page(0, len(payload), raw_size, levels=False),
+            "UNCOMPRESSED",
+            found,
+        )
+
+
+def test_a_rejected_page_falls_back_to_duckdb_without_changing_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import duckroom.pages
+
+    def reject_page(*_: object) -> None:
+        raise UnknownLayoutError("test damaged page")
+
+    monkeypatch.setattr(duckroom.pages, "locate_in_page", reject_page)
+    selection = select(tmp_path, "snappy")
+    kept = selection.where("md5 IS NOT NULL")
+
+    assert kept.places["read_offset"].null_count == len(kept)
+    assert kept.fetch(range(len(kept))) == [
+        image for image in IMAGES if image is not None
+    ]
+
+
 def test_a_damaged_page_never_raises(tmp_path: Path) -> None:
     """Bytes damaged anywhere in the column give no places, so DuckDB reads it and reports the damage."""
     file = tmp_path / "train.parquet"
@@ -156,4 +200,5 @@ def test_a_damaged_page_never_raises(tmp_path: Path) -> None:
                     place.skip,
                     len(images[digest]),
                 )
+                assert hashlib.md5(got).hexdigest() == digest
                 assert got == images[digest]

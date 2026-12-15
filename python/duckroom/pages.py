@@ -118,7 +118,7 @@ def image_pages(
 
 
 def locate_in_page(
-    data: mmap.mmap, page: Page, codec: str, found: dict[str, Location]
+    data: mmap.mmap | bytes, page: Page, codec: str, found: dict[str, Location]
 ) -> None:
     """Add the location of every image in this page to found."""
     raw = data[page.start : page.end]
@@ -128,8 +128,12 @@ def locate_in_page(
         if marks is None:
             return
         raw = pa.Codec("snappy").decompress(raw, page.raw_size, asbytes=True)
+    if len(raw) != page.raw_size:
+        raise UnknownLayoutError("A page payload does not match its declared size")
     # Both the levels and each value start with their length, in 4 bytes.
     at = 4 + int.from_bytes(raw[:4], "little") if page.levels else 0
+    if at > len(raw):
+        raise UnknownLayoutError("The levels block is longer than its page")
     while at < page.raw_size:
         start = at + 4
         at = start + int.from_bytes(raw[at:start], "little")
