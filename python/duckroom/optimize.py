@@ -64,7 +64,7 @@ def optimize(
     image: str | None = None,
     label: str | None = None,
     classes: Sequence[str] | None = None,
-    row_group_size: int = 100,
+    row_group_size: int | None = None,
 ) -> OptimizedDataset:
     """Rewrite a local parquet dataset so a query can fetch one image, not a row group.
 
@@ -72,7 +72,8 @@ def optimize(
     new files named like train-00000-of-00003.parquet; the input is only read, and a
     folder that already has files of the same split is an error. split names the one split to write, and is
     required when path holds several of them. image, label and classes name the columns,
-    when the ones found automatically are wrong.
+    when the ones found automatically are wrong. row_group_size is the number of rows in a row
+    group; by default it follows the size of an image, see auto_row_group_size().
 
     Every image keeps its bytes, and gains columns: id (sorted, unique over all the
     files written), width, height, format, size, md5, device and source_type. A query
@@ -110,10 +111,9 @@ def write(
     source: Source,
     out: str,
     split: str,
-    row_group_size: int,
+    row_group_size: int | None,
 ) -> list[str]:
     """Write one file per input file, one batch at a time, to fit a large dataset."""
-    import pyarrow as pa
     import pyarrow.parquet as pq
 
     marker: dict[str, object] = {
@@ -176,13 +176,14 @@ def write_file(
     out_file: str,
     base: int,
     marker: dict[str, object],
-    row_group_size: int,
+    row_group_size: int | None,
 ) -> int:
     """Write one input file to out_file, with ids from base on, and return its row count."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     rows = 0
+    row_group_size = row_group_size or auto_row_group_size(file)
     schema: pa.Schema | None = None
     writer: pq.ParquetWriter | None = None
     try:
@@ -220,6 +221,7 @@ def write_file(
                     compression="none",
                     use_dictionary=False,
                     write_page_index=True,
+                    write_statistics=statistics_columns(schema),
                     data_page_size=1,
                     write_batch_size=1,
                 )
@@ -233,6 +235,47 @@ def write_file(
         if writer is not None:
             writer.close()
     return rows
+
+
+# A row group should hold about this many bytes, within MIN_ROWS..MAX_ROWS rows. Measured: 100 rows
+# of 140 KB (beans) and 1000 rows of 2.4 KB (CIFAR-10) read a batch of 32 fastest; 5000 rows of 2.4 KB
+# were 2.7 times slower.
+ROW_GROUP_BYTES = 4 * 1024 * 1024
+MIN_ROWS = 100
+MAX_ROWS = 1000
+
+
+def auto_row_group_size(file: str) -> int:
+    """Choose the rows per row group from the average size of a row in file."""
+    import pyarrow.parquet as pq
+
+    md = pq.read_metadata(file)
+    total = sum(md.row_group(i).total_byte_size for i in range(md.num_row_groups))
+    average = max(1, total // max(1, md.num_rows))
+    return min(MAX_ROWS, max(MIN_ROWS, ROW_GROUP_BYTES // average))
+
+
+def statistics_columns(schema: pa.Schema) -> list[str]:
+    """Name the columns whose min and max a page keeps: every column except binary ones.
+
+    With one image per page, the min and max of an image column are the image itself, so the file
+    holds each image three times. CIFAR-10 went from 120 MB to 369 MB.
+    """
+    import io
+
+    import pyarrow.parquet as pq
+
+    buffer = io.BytesIO()
+    pq.write_table(schema.empty_table(), buffer)
+    parquet = pq.read_metadata(io.BytesIO(buffer.getvalue())).schema
+    columns = [parquet.column(i) for i in range(len(parquet))]
+    return [
+        column.path
+        for column in columns
+        if not (
+            column.physical_type == "BYTE_ARRAY" and column.logical_type.type == "NONE"
+        )
+    ]
 
 
 def metadata(

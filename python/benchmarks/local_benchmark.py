@@ -51,7 +51,8 @@ SEED = 0
 image_column = "image.bytes"
 label_column = "labels"
 min_width = 200
-row_group_size = 100
+# 0 means optimize() chooses, from the size of a row: this is what users get.
+row_group_size = 0
 
 Row = tuple[int, bytes, int]
 Raw = list[tuple[str, int, str, str, str, int, float]]
@@ -339,13 +340,14 @@ def main() -> None:
         "--row-group-size",
         type=int,
         default=row_group_size,
-        help="rows per row group written by optimize() (default: 100)",
+        help="rows per row group written by optimize(); 0 (default) lets it choose",
     )
     args = parser.parse_args()
     image_column = cast(str, args.image)
     label_column = cast(str, args.label)
     min_width = cast(int, args.filter_width)
-    row_group_size = cast(int, args.row_group_size)
+    # 0 means "let optimize() choose"; None is how that is spelled.
+    rows_per_group = cast(int, args.row_group_size) or None
     source = cast(Path, args.file).expanduser()
     out = cast(Path, args.out)
     reps = cast(int, args.reps)
@@ -357,7 +359,7 @@ def main() -> None:
             target = Path(temporary) / f"run{rep}"
             elapsed = timed(
                 lambda target=target: optimize(
-                    source, out=target, row_group_size=row_group_size
+                    source, out=target, row_group_size=rows_per_group
                 )
             )
             if rep >= 0:
@@ -366,18 +368,22 @@ def main() -> None:
                 )
             shutil.rmtree(target)
         optimized = optimize(
-            source, out=Path(temporary) / "optimized", row_group_size=row_group_size
+            source, out=Path(temporary) / "optimized", row_group_size=rows_per_group
         ).files[0]
         no_index = Path(temporary) / "no_index.parquet"
         table = pq.read_table(optimized)  # pyright: ignore[reportUnknownMemberType]
+        group = footer(optimized).row_group(0).num_rows
         # Same writer settings as optimize(), except for the index.
         pq.write_table(  # pyright: ignore[reportUnknownMemberType]
             table,
             no_index,
             compression="none",
             use_dictionary=False,
-            row_group_size=row_group_size,
+            row_group_size=group,
             write_page_index=False,
+            # Without this, every image is stored three times (value, min, max), which
+            # inflates this layout only, and hides what the page index alone brings.
+            write_statistics=optimize.statistics_columns(table.schema),
             data_page_size=1,
             write_batch_size=1,
         )
@@ -464,7 +470,7 @@ def main() -> None:
             ["filter_width", min_width],
             ["decode_size", f"{SIZE}x{SIZE}"],
             ["decode_processes", 1],
-            ["row_group_size", row_group_size],
+            ["row_group_size", rows_per_group or "auto"],
             ["repeats", reps],
             ["seed", SEED],
             ["os_page_cache", "warm"],

@@ -1,6 +1,7 @@
 """Run with DUCKROOM_EXTENSION set to the local build: see the README."""
 
 import json
+import os
 from pathlib import Path
 
 import duckdb
@@ -9,7 +10,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from duckroom import audit
-from duckroom.optimize import optimize
+from duckroom.optimize import auto_row_group_size, optimize
 from tests.conftest import CUT_HEADER, OTHER, PHOTO, WEBP, write
 
 
@@ -64,7 +65,6 @@ def test_page_index_exists_and_the_image_column_is_uncompressed(
     column = md.row_group(0).column(paths.index("image.bytes"))
     assert column.compression == "UNCOMPRESSED"
     assert column.has_offset_index
-    assert column.has_column_index
     assert md.num_row_groups == 1
 
 
@@ -270,3 +270,31 @@ def test_columns_named_like_old_internal_names_are_kept(tmp_path: Path) -> None:
     assert q("SELECT meta, __row, width FROM read_parquet(?)", result.files) == [
         ("mine", 7, 16)
     ]
+
+
+def test_the_image_column_keeps_no_statistics_and_the_others_do(tmp_path: Path) -> None:
+    write(tmp_path / "train.parquet", [(PHOTO, 0), (OTHER, 1)])
+    result = optimize(tmp_path, out=tmp_path / "out")
+    md = pq.ParquetFile(result.files[0]).metadata
+    has = {
+        md.row_group(0).column(i).path_in_schema: md.row_group(0).column(i).is_stats_set
+        for i in range(md.num_columns)
+    }
+    assert has["image.bytes"] is False
+    assert has["id"] and has["width"] and has["label"]
+
+
+def test_the_file_does_not_hold_each_image_three_times(tmp_path: Path) -> None:
+    images = [os.urandom(20_000) for _ in range(100)]
+    write(tmp_path / "train.parquet", [(image, 0) for image in images])
+    result = optimize(tmp_path, out=tmp_path / "out")
+    assert Path(result.files[0]).stat().st_size < sum(map(len, images)) * 1.2
+
+
+def test_row_group_size_follows_the_size_of_an_image(tmp_path: Path) -> None:
+    write(tmp_path / "small.parquet", [(os.urandom(2_000), 0) for _ in range(1200)])
+    write(tmp_path / "large.parquet", [(os.urandom(500_000), 0) for _ in range(5)])
+    assert auto_row_group_size(str(tmp_path / "small.parquet")) == 1000
+    assert auto_row_group_size(str(tmp_path / "large.parquet")) == 100
+    result = optimize(tmp_path / "small.parquet", out=tmp_path / "out")
+    assert pq.ParquetFile(result.files[0]).metadata.row_group(0).num_rows == 1000
