@@ -14,6 +14,9 @@ from tests.conftest import OTHER, PHOTO, write
 PET = (
     Path(__file__).parents[1] / "data/timm_oxford-iiit-pet/train-00000-of-00001.parquet"
 )
+CIFAR10 = (
+    Path(__file__).parents[1] / "data/uoft-cs_cifar10/train-00000-of-00001.parquet"
+)
 
 
 @pytest.fixture
@@ -119,3 +122,82 @@ def test_pet_split_and_min_width_match_the_sql_written_by_hand(tmp_path: Path) -
     ).fetchall()
     hand_written = tuple(int(row[0]) for row in expected)  # pyright: ignore[reportAny]
     assert train.ids == hand_written
+
+
+def test_labels_follow_the_ids(images: Path) -> None:
+    selection = open_index(images)
+    assert selection.labels == [1, 0, 1, 0]
+    assert selection.filter(split="train").labels == [0, 1, 0]
+
+
+def test_an_image_is_read_by_its_position_in_the_selection(images: Path) -> None:
+    selection = open_index(images)
+    assert [selection[i] for i in range(4)] == [PHOTO, PHOTO, OTHER, b"junk"]
+    assert selection[-1] == b"junk"
+    assert selection.filter(split="train")[1] == OTHER
+    with pytest.raises(IndexError):
+        _ = selection[4]
+
+
+def test_fetch_keeps_the_order_asked_for(images: Path) -> None:
+    assert open_index(images).fetch([2, 0, 2]) == [OTHER, PHOTO, OTHER]
+
+
+def test_a_null_image_is_an_error(tmp_path: Path) -> None:
+    write(tmp_path / "train.parquet", [(None, 0), (PHOTO, 1)])
+    selection = open_index(index(tmp_path, out=tmp_path / "idx" / "index.parquet"))
+    assert selection[1] == PHOTO
+    with pytest.raises(ValueError, match="NULL"):
+        _ = selection[0]
+
+
+def test_drop_duplicates_keeps_the_first_of_equal_images(images: Path) -> None:
+    # PHOTO is id 0 (test) and id 1 (train); the first stays.
+    assert open_index(images).drop_duplicates().ids == (0, 2, 3)
+
+
+def test_sample_is_repeatable_sorted_and_a_subset(images: Path) -> None:
+    selection = open_index(images)
+    first = selection.sample(2, seed=1)
+    assert first.ids == selection.sample(2, seed=1).ids
+    assert len(first) == 2
+    assert list(first.ids) == sorted(first.ids)
+    assert set(first.ids) <= set(selection.ids)
+    with pytest.raises(ValueError, match="Cannot sample"):
+        _ = selection.sample(5)
+
+
+def test_where_takes_a_sql_condition(images: Path) -> None:
+    selection = open_index(images)
+    assert selection.where("width > 13").ids == (0, 1)
+    assert selection.ids == (0, 1, 2, 3)
+
+
+def test_the_package_exports_index_and_open() -> None:
+    import duckroom
+
+    assert duckroom.index is index
+    assert duckroom.open is open_index
+
+
+@pytest.mark.parametrize(
+    ("source", "column"), [(PET, "image"), (CIFAR10, "img")], ids=["pet", "cifar10"]
+)
+def test_real_dataset_fetch_returns_the_original_bytes(
+    tmp_path: Path, source: Path, column: str
+) -> None:
+    if not source.exists():
+        pytest.skip(f"{source} is not downloaded")
+    selection = open_index(index(source, out=tmp_path / "index.parquet"))
+    positions = [7, 0, 100]
+    con = duckdb.connect()
+    expected = {
+        int(row[0]): row[1]  # pyright: ignore[reportAny]
+        for row in con.execute(
+            f"SELECT file_row_number, {column}.bytes "
+            + "FROM read_parquet(?, file_row_number = true) "
+            + "WHERE file_row_number IN (0, 7, 100)",
+            [str(source)],
+        ).fetchall()
+    }
+    assert selection.fetch(positions) == [expected[p] for p in positions]

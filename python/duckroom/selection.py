@@ -1,10 +1,13 @@
-"""Open an index and choose images from it with plain Python, without reading image bytes."""
+"""Open an index and choose images from it with plain Python."""
 
 from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+import random
+from bisect import bisect_right
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
@@ -13,23 +16,45 @@ import duckdb
 from duckroom.index import INDEX_VERSION, file_record
 from duckroom.source import INDEX_KEY, quote
 
+# Rows of the index whose id is in the selection: the first "?" is the index path.
+IN_SELECTION = "id IN (SELECT unnest(?::BIGINT[]))"
+
 
 @dataclass(frozen=True)
 class Selection:
     """The images of an index that are left after some filters.
 
-    It keeps the path of the index and the ids, never a DuckDB connection, so it can be
+    It keeps paths, numbers and strings, never a DuckDB connection, so it can be
     pickled and sent to the workers of a DataLoader.
     """
 
-    path: Path
+    path: Path  # the index file
     ids: tuple[int, ...]  # ids in the original dataset, sorted
     label_column: str | None  # name of the label column in the index
     classes: tuple[str, ...] | None  # class names, in the order of the integer labels
     splits: tuple[str, ...]  # every split of the index, to check split=...
+    files: tuple[str, ...]  # the original files, as absolute paths
+    bases: tuple[int, ...]  # the id of the first image of each original file
+    image_sql: str  # SQL expression for the image bytes in an original file
 
     def __len__(self) -> int:
         return len(self.ids)
+
+    def __getitem__(self, position: int) -> bytes:
+        """Return the bytes of the image at this position in the selection."""
+        return self.fetch([position])[0]
+
+    @property
+    def labels(self) -> list[int | None]:
+        """Return the label of every image left, in the same order as ids."""
+        if self.label_column is None:
+            raise ValueError("This index has no label column")
+        rows = self.query(
+            f"SELECT {quote(self.label_column)} FROM read_parquet(?) "
+            + f"WHERE {IN_SELECTION} ORDER BY id",
+            [],
+        )
+        return [cast(int | None, row[0]) for row in rows]
 
     def filter(
         self,
@@ -48,8 +73,8 @@ class Selection:
         min_height. label is a class name or a class number. Values go to DuckDB as
         parameters, never into the SQL text.
         """
-        conditions = ["id IN (SELECT unnest(?::BIGINT[]))"]
-        params: list[object] = [list(self.ids)]
+        conditions: list[str] = []
+        params: list[object] = []
 
         def add(column: str, operator: str, value: object) -> None:
             conditions.append(f"{quote(column)} {operator} ?")
@@ -74,17 +99,71 @@ class Selection:
             add("format", "=", format)
         if device is not None:
             add("device", "=", device)
+        return self.narrow(conditions, params)
 
+    def where(self, condition: str) -> Selection:
+        """Keep the images for which a SQL condition on the index columns is true.
+
+        The text goes into the query as it is, so never pass text from strangers.
+        Use filter() for values that come from outside.
+        """
+        return self.narrow([f"({condition})"], [])
+
+    def drop_duplicates(self) -> Selection:
+        """Keep the first of several images with the same md5. An image without md5 stays."""
+        rows = self.query(
+            "SELECT id FROM (SELECT id, md5, row_number() OVER (PARTITION BY md5 "
+            + f"ORDER BY id) AS n FROM read_parquet(?) WHERE {IN_SELECTION}) "
+            + "WHERE n = 1 OR md5 IS NULL ORDER BY id",
+            [],
+        )
+        return replace(self, ids=first_column(rows))
+
+    def sample(self, n: int, seed: int = 0) -> Selection:
+        """Choose n images at random, the same ones for the same seed; ids stay sorted."""
+        if not 0 <= n <= len(self.ids):
+            raise ValueError(f"Cannot sample {n} of {len(self.ids)} images")
+        return replace(self, ids=tuple(sorted(random.Random(seed).sample(self.ids, n))))
+
+    def fetch(self, positions: Sequence[int]) -> list[bytes]:
+        """Return the bytes of the images at these positions, in this order.
+
+        This reads through DuckDB: correct, but it can scan the whole original file.
+        """
+        wanted = [self.id_at(position) for position in positions]
+        rows_by_file: dict[int, list[int]] = {}
+        for image_id in set(wanted):
+            number = bisect_right(self.bases, image_id) - 1
+            rows_by_file.setdefault(number, []).append(image_id - self.bases[number])
+        found: dict[int, bytes] = {}
         con = duckdb.connect()
         try:
-            rows = con.execute(
-                f"SELECT id FROM read_parquet(?) WHERE {' AND '.join(conditions)} ORDER BY id",
-                [str(self.path), *params],
-            ).fetchall()
+            for number, rows in rows_by_file.items():
+                result = con.execute(
+                    f"SELECT file_row_number, {self.image_sql} "
+                    + "FROM read_parquet(?, file_row_number = true) "
+                    + "WHERE file_row_number IN (SELECT unnest(?::BIGINT[]))",
+                    [self.files[number], rows],
+                ).fetchall()
+                for row, data in result:  # pyright: ignore[reportAny]
+                    if data is not None:  # a NULL image is reported below
+                        found[self.bases[number] + cast(int, row)] = cast(bytes, data)
         finally:
             con.close()
-        ids = tuple(int(row[0]) for row in rows)  # pyright: ignore[reportAny]
-        return Selection(self.path, ids, self.label_column, self.classes, self.splits)
+        images: list[bytes] = []
+        for image_id in wanted:
+            if image_id not in found:
+                raise ValueError(
+                    f"Image {image_id} has no bytes: it is NULL in the original"
+                )
+            images.append(found[image_id])
+        return images
+
+    def id_at(self, position: int) -> int:
+        """Return the id at a position; a negative position counts from the end."""
+        if not -len(self.ids) <= position < len(self.ids):
+            raise IndexError(f"Position {position} is outside {len(self.ids)} images")
+        return self.ids[position]
 
     def label_number(self, label: str | int) -> int:
         """Return the number of a class given by its name or its number."""
@@ -105,6 +184,29 @@ class Selection:
                 f"No class {label!r}; the classes are {list(self.classes)}"
             )
         return self.classes.index(label)
+
+    def narrow(self, conditions: list[str], params: list[object]) -> Selection:
+        """Return the selection of the images that also meet every condition."""
+        where = " AND ".join([IN_SELECTION, *conditions])
+        rows = self.query(
+            f"SELECT id FROM read_parquet(?) WHERE {where} ORDER BY id", params
+        )
+        return replace(self, ids=first_column(rows))
+
+    def query(self, sql: str, params: list[object]) -> list[tuple[object, ...]]:
+        """Run sql on the index. Its first two parameters are the index path and the ids."""
+        con = duckdb.connect()
+        try:
+            return con.execute(
+                sql, [str(self.path), list(self.ids), *params]
+            ).fetchall()
+        finally:
+            con.close()
+
+
+def first_column(rows: list[tuple[object, ...]]) -> tuple[int, ...]:
+    """Return the first value of every row, the ids a query selected."""
+    return tuple(cast(int, row[0]) for row in rows)
 
 
 def open(path: str | os.PathLike[str]) -> Selection:
@@ -133,7 +235,8 @@ def open(path: str | os.PathLike[str]) -> Selection:
                 f"The index has version {record.get('version')!r}; this duckroom reads "
                 + f"version {INDEX_VERSION}. Write the index again"
             )
-        check_files(index_path.parent, cast(list[dict[str, object]], record["files"]))
+        records = cast(list[dict[str, object]], record["files"])
+        check_files(index_path.parent, records)
         ids = con.execute(
             "SELECT id FROM read_parquet(?) ORDER BY id", [str(index_path)]
         ).fetchall()
@@ -150,6 +253,9 @@ def open(path: str | os.PathLike[str]) -> Selection:
         cast(str | None, record["label"]),
         None if classes is None else tuple(classes),
         tuple(str(row[0]) for row in splits),  # pyright: ignore[reportAny]
+        tuple(os.path.normpath(index_path.parent / str(r["path"])) for r in records),
+        tuple(cast(int, r["base"]) for r in records),
+        cast(str, record["image"]),
     )
 
 

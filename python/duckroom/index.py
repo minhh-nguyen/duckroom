@@ -17,7 +17,7 @@ import duckdb
 from duckroom.connection import connect
 from duckroom.source import INDEX_KEY, Source, open_source, quote
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 # Columns index() writes itself. A label with one of these names would clash with them.
 RESERVED = {
     "id",
@@ -73,10 +73,12 @@ def write_index(con: duckdb.DuckDBPyConnection, source: Source, target: Path) ->
     branches: list[str] = []
     params: list[object] = []
     base = 0
+    bases: list[int] = []
     for number, (file, split) in enumerate(source.files.items()):
         # Each file gets its own SELECT: its rows start at base, and its number is a constant.
         branches.append(branch_sql(source))
         params.extend([base, number, split, file])
+        bases.append(base)
         rows = con.execute("SELECT count(*) FROM read_parquet(?)", [file]).fetchall()
         base += int(rows[0][0])  # pyright: ignore[reportAny]
 
@@ -94,7 +96,12 @@ def write_index(con: duckdb.DuckDBPyConnection, source: Source, target: Path) ->
     record = json.dumps(
         {
             "version": INDEX_VERSION,
-            "files": [file_record(file, target.parent) for file in source.files],
+            # base: the id of the file's first image, to find a row in the original file.
+            "files": [
+                {**file_record(file, target.parent), "base": base}
+                for file, base in zip(source.files, bases, strict=True)
+            ],
+            "image": source.image_sql,
             "classes": source.classes,
             "label": source.label,
         }
