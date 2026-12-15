@@ -27,6 +27,13 @@ class Source:
     columns: dict[str, str]  # column names, SQL type
 
     @property
+    def image_path(self) -> str:
+        """Return the path of the image bytes in the parquet schema, such as image.bytes."""
+        name = self.image_sql.removesuffix(".bytes")
+        field = self.image_sql[len(name) :]
+        return name[1:-1].replace('""', '"') + field
+
+    @property
     def splits(self) -> list[str]:
         """Return the split names, in the order of the files."""
         return list(dict.fromkeys(self.files.values()))
@@ -103,9 +110,7 @@ def read_classes(
     if not rows:
         return None
     try:
-        names = json.loads(rows[0][0])["info"]["features"][label][
-            "names"
-        ]  # pyright: ignore[reportAny]
+        names = json.loads(rows[0][0])["info"]["features"][label]["names"]  # pyright: ignore[reportAny]
     except (ValueError, KeyError, TypeError):
         return None  # not a ClassLabel column
     return [str(name) for name in names]  # pyright: ignore[reportAny]
@@ -138,9 +143,7 @@ def open_source(
     described = con.execute(
         "DESCRIBE SELECT * FROM read_parquet(?)", [list(files)]
     ).fetchall()
-    columns = {
-        str(row[0]): str(row[1]) for row in described
-    }  # pyright: ignore[reportAny]
+    columns = {str(row[0]): str(row[1]) for row in described}  # pyright: ignore[reportAny]
     label = find_label(columns, label)
     names = list(classes) if classes is not None else None
     if names is None and label is not None:

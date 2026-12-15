@@ -1,7 +1,7 @@
-"""Write an index: one row per image with its metadata, and no image bytes.
+"""Write an index: one row per image with its metadata and its place in the original file.
 
-The index is a normal parquet file, so SQL can filter it without the extension. Reading the
-images themselves comes later; this file only says which image is which.
+The index is a normal parquet file without image bytes, so SQL can filter it without the
+extension.
 """
 
 from __future__ import annotations
@@ -13,11 +13,13 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
 
 from duckroom.connection import connect
+from duckroom.pages import Location, locate
 from duckroom.source import INDEX_KEY, Source, open_source, quote
 
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 # Columns index() writes itself. A label with one of these names would clash with them.
 RESERVED = {
     "id",
@@ -31,6 +33,7 @@ RESERVED = {
     "device",
     "source_type",
     "meta",
+    *Location._fields,
 }
 FOOTER_TAIL = 8  # 4 bytes of footer length, then the magic b"PAR1"
 
@@ -46,7 +49,8 @@ def index(
     """Write the index of a local parquet dataset to out, and return its path.
 
     path is a folder, a glob or one file; every split is indexed, in the order of the files.
-    out must not exist yet. The original files are only read.
+    out must not exist yet. The original files are only read. Every parquet compression works;
+    with Snappy or no compression, images can later be read without the rest of their page.
     """
     target = Path(os.fspath(out))
     if target.exists():
@@ -74,6 +78,8 @@ def write_index(con: duckdb.DuckDBPyConnection, source: Source, target: Path) ->
     params: list[object] = []
     base = 0
     bases: list[int] = []
+    codecs: list[str] = []
+    places: list[tuple[int, str, Location]] = []
     for number, (file, split) in enumerate(source.files.items()):
         # Each file gets its own SELECT: its rows start at base, and its number is a constant.
         branches.append(branch_sql(source))
@@ -81,6 +87,9 @@ def write_index(con: duckdb.DuckDBPyConnection, source: Source, target: Path) ->
         bases.append(base)
         rows = con.execute("SELECT count(*) FROM read_parquet(?)", [file]).fetchall()
         base += int(rows[0][0])  # pyright: ignore[reportAny]
+        codec, found = locate(file, source.image_path)
+        codecs.append(codec)
+        places.extend((number, md5, place) for md5, place in found.items())
 
     label_column = f", {quote(source.label)}" if source.label is not None else ""
     query = f"""
@@ -89,17 +98,21 @@ def write_index(con: duckdb.DuckDBPyConnection, source: Source, target: Path) ->
                CAST(meta.height AS INTEGER) AS height,
                CAST(meta.format AS VARCHAR) AS format,
                CAST(meta.device AS VARCHAR) AS device,
-               CAST(meta.source_type AS VARCHAR) AS source_type
+               CAST(meta.source_type AS VARCHAR) AS source_type,
+               {", ".join(Location._fields)}
         FROM ({" UNION ALL ".join(branches)})
+        -- The md5 joins an image to its place, so a place always holds the right bytes.
+        LEFT JOIN places USING (file, md5)
         ORDER BY id
     """
+    _ = con.register("places", places_table(places))
     record = json.dumps(
         {
             "version": INDEX_VERSION,
             # base: the id of the file's first image, to find a row in the original file.
             "files": [
-                {**file_record(file, target.parent), "base": base}
-                for file, base in zip(source.files, bases, strict=True)
+                {**file_record(file, target.parent), "base": base, "codec": codec}
+                for file, base, codec in zip(source.files, bases, codecs, strict=True)
             ],
             "image": source.image_sql,
             "classes": source.classes,
@@ -113,6 +126,17 @@ def write_index(con: duckdb.DuckDBPyConnection, source: Source, target: Path) ->
         f"COPY ({query}) TO '{out_path}' (FORMAT parquet, COMPRESSION zstd, KV_METADATA {{'{INDEX_KEY}': '{kv}'}})",
         params,
     )
+
+
+def places_table(places: list[tuple[int, str, Location]]) -> pa.Table:
+    """Return the location of each image as a table, with its file number and its md5."""
+    columns: dict[str, pa.Int32Array | pa.Int64Array | pa.StringArray] = {
+        "file": pa.array([number for number, _, _ in places], pa.int32()),
+        "md5": pa.array([md5 for _, md5, _ in places], pa.string()),
+    }
+    for field, name in enumerate(Location._fields):
+        columns[name] = pa.array([place[field] for _, _, place in places], pa.int64())
+    return pa.table(columns)
 
 
 def branch_sql(source: Source) -> str:

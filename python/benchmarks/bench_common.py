@@ -16,7 +16,7 @@ from PIL import Image
 
 from duckroom.connection import connect
 
-ALL_LAYOUTS = ("original", "optimized", "index")
+ALL_LAYOUTS = ("original", "index")
 ML_LAYOUT = "ml"
 WORKLOADS = tuple(
     (

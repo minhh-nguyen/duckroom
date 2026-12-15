@@ -40,8 +40,6 @@ def number(value: float) -> str:
 
 
 def speedup_layout(layouts: tuple[str, ...]) -> str | None:
-    if "optimized" in layouts:
-        return "optimized"
     return next((layout for layout in layouts if layout != "original"), None)
 
 
@@ -79,7 +77,7 @@ def write_results(
     header = ["workload", "threads", "metric", "unit", "repeats"]
     header += [f"{layout}_{s}" for layout in shown for s in ("median", "min", "max")]
     reference = speedup_layout(layouts)
-    ratio_column = f"original_over_{reference or 'optimized'}"
+    ratio_column = f"original_over_{reference or 'index'}"
     write_csv(
         out / "comparison.csv",
         [*header, ratio_column],
@@ -100,7 +98,6 @@ def write_environment(
     *,
     layouts: tuple[str, ...],
     reps: int,
-    rows_per_group: int | None,
     batches: int,
     http_measured: bool,
     ram_measured: bool,
@@ -129,7 +126,6 @@ def write_environment(
         ("class_subset_label", bench.class_value),
         ("decode_size", f"{SIZE}x{SIZE}"),
         ("decode_processes", 1),
-        ("row_group_size", rows_per_group or "auto"),
         ("layouts", ",".join(layouts)),
         (
             "ml_baseline",

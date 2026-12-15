@@ -173,7 +173,6 @@ def total_time_lines(results: Results) -> list[tuple[str, str, float, float]]:
     """(name, colour, set-up ms, ms per epoch) of each layout, with its set-up included."""
     lines = [("original", COLORS["original"], 0.0, results.median(READ, "original"))]
     setups = (
-        ("optimized", "run_optimize", "optimized, rewrite included"),
         ("index", "run_index", "index, write included"),
         ("ml", "run_ml_load", "ML baseline, load included"),
     )

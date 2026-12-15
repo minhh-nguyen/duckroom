@@ -26,7 +26,7 @@ bench() { uv run --no-project --with duckdb==2.0.1 --with pyarrow --with pillow 
 run() {  # name  files  image-column  label-column
   [[ -n $ONLY && $ONLY != "$1" ]] && return
   echo "=== $1  $(date +%T)"
-  bench "$2" --image "$3" --label "$4" --layouts original,optimized,index --reps $REPS --out "benchmarks/results/$1"
+  bench "$2" --image "$3" --label "$4" --layouts original,index --reps $REPS --out "benchmarks/results/$1"
   uv run --no-project --with matplotlib python benchmarks/plot_benchmark.py "benchmarks/results/$1"
 }
 ONLY=$1

@@ -1,6 +1,6 @@
 # Plan: `duckroom.index()`
 
-Decided on 2026-12-15. This replaces "`optimize()` first" in `IDEA.md`.
+Decided on 2026-12-15. This replaces "`optimize()` first" in `IDEA.md`. `optimize()` was removed on 2026-12-15 (see below).
 
 ## Goal
 
@@ -9,7 +9,9 @@ second copy of the dataset. The only new file is a small index.
 
 Why not `optimize()`: it writes every image again, so the dataset takes twice the disk. In return a
 whole epoch with decoding was only 1.1 to 1.3 times faster on large images, and not faster on small
-ones. `optimize()` stays as an option, and gets no new work.
+ones. On 2026-12-15 `optimize()` was removed: on Pet, a random epoch of 3680 images in batches of 32
+read 59 ms through the index (page seek), 308 ms through `optimize()` files and 1828 ms through
+the original files with DuckDB, and `optimize()` needs 1-17% more disk and a rewrite.
 
 ## Decisions
 
@@ -142,8 +144,9 @@ image, label = photos[0]
 | Several runs   | The filter runs again unless `datasets` caches | `index()` once; `open()` and `filter()` are quick                |
 
 Step 0 measured the claims in the rows "Filter by size", "Extra disk" and "Several runs" (see below).
-`Selection.labels`, `Selection[i]` and `duckroom.dataset()` exist; the fast read path is still the next
-step. The index is a normal parquet file, so SQL on it works in plain DuckDB, without the extension.
+`Selection.labels`, `Selection[i]` and `duckroom.dataset()` exist, and `fetch()` uses the fast read
+path since 2026-12-15. The index is a normal parquet file, so SQL on it works in plain DuckDB, without
+the extension.
 
 ## The index file
 
@@ -164,8 +167,14 @@ One row per image, in the order of the original rows.
 File metadata: format version, codec, and for each original file its path (relative to the index),
 size and a checksum of its footer. `open()` stops with an error if one of them no longer matches.
 
-This layout is not measured yet: the prototype kept the fragment positions in a second table. Check
-that the index stays near 1% of the dataset or less.
+Measured on 2026-12-15, with every image byte-identical to DuckDB's, also through a `DataLoader` with
+8 workers:
+
+| Dataset           | Images | Index size        | Images without a place |
+| ----------------- | ------ | ----------------- | ---------------------- |
+| Pet               | 3680   | 131 KB (0.035%)   | 0                      |
+| CIFAR-10          | 50,000 | 1263 KB (1.055%)  | 0                      |
+| ImageNet, 2 files | 8716   | 341 KB (0.034%)   | 0                      |
 
 ## Steps
 
@@ -220,8 +229,8 @@ This part needs only the metadata columns, so it does **not** depend on step 0 o
 2. `open()`, `filter()`, `drop_duplicates()`, `sample()`, `where()`, `ids`, `labels`.
 3. `train[i]` and `fetch()` read through DuckDB from the original files. This is slow, but correct.
 
-Steps 1 to 5 then replace only the reading inside `fetch()`. The user's code stays the same, and the
-slow version is the answer to test the fast one against.
+Steps 1 to 5 (done on 2026-12-15, in `duckroom/pages.py`) replace only the reading inside `fetch()`.
+The user's code stays the same, and the slow version is the answer to test the fast one against.
 
 Done when: each method gives the same ids as the SQL query written by hand, on Pet and CIFAR-10, and
 every error case above has a test.
@@ -252,7 +261,7 @@ Done when: every non-null row has a position.
 
 ### 4. Write the index
 
-Reuse `source.py` (columns, split) and from `optimize.py` the ids over several shards, the temporary
+Reuse `source.py` (columns, split) and from the old `optimize.py` the ids over several shards, the temporary
 file and the refusal to overwrite.
 
 Add the positions to the index from step A.
@@ -272,7 +281,7 @@ Done when: every image of CIFAR-10 and Pet is byte-identical to DuckDB's, also w
 | Case                                      | Behaviour                          |
 | ----------------------------------------- | ---------------------------------- |
 | Not compressed                            | Read the image bytes directly      |
-| zstd, gzip, or a Snappy page from step 2  | Read and decompress the whole page |
+| zstd, gzip, or a Snappy page from step 2  | Read through DuckDB                |
 | Original file changed or missing          | Error that names the file          |
 | Image is NULL                             | Keep the row, no position          |
 | Damaged page header                       | Error, never wrong bytes           |

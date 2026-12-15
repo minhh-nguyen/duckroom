@@ -12,13 +12,11 @@ from matplotlib.axes import Axes
 # Colour-blind safe in this order; every mark also has its value written next to it.
 COLORS = {
     "original": "#f47230",
-    "optimized": "#257de0",
     "index": "#8e44ad",
     "ml": "#333333",
 }
 NAMES = {
     "original": "original",
-    "optimized": "optimized",
     "index": "index",
     "ml": "ML baseline (in RAM)",
 }

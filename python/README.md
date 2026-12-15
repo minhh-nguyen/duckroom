@@ -22,24 +22,6 @@ What it does not tell you:
 - `duplicates` and `leakage` find byte-identical copies only, not resized or re-encoded ones.
 - `declared_ai_*` counts labels that the files declare. It does not detect AI images.
 
-## `optimize()`
-
-```python
-result = duckroom.optimize("beans/data", split="train", out="beans-opt")
-print(result.files)  # ['beans-opt/train-00000-of-00001.parquet']
-```
-
-`optimize()` writes new parquet files and only reads the input. The image bytes stay the same. Each
-image gets its own page, with a page index, and the files gain the columns `id`, `width`, `height`,
-`format`, `size`, `md5`, `device` and `source_type`. So a filter on `width` does not read the images,
-and `WHERE id IN (...)` can fetch a few images without the whole row group.
-
-- It writes one split per call. Several splits can share one `out` folder.
-- It stops with an error if `out` already has files of that split; it never overwrites them.
-- It stops with an error if the input already has a column with one of the new names.
-- The new files are about the size of the input (1–17% larger in our runs), so the dataset takes
-  about twice the disk if the original stays.
-
 ## `index()`
 
 ```python
@@ -47,8 +29,17 @@ path = duckroom.index("pet/data", out="pet.index.parquet")
 ```
 
 `index()` writes one small parquet file with one row per image: `id`, `file`, `split`, the label
-column (if there is one), `size`, `md5`, `width`, `height`, `format`, `device` and `source_type`. It
-keeps no image bytes. It reads the original files only, and every split goes into the same index.
+column (if there is one), `size`, `md5`, `width`, `height`, `format`, `device` and `source_type`.
+Four more columns say where the image lies in its original file: `read_offset`, `read_length`,
+`raw_length` and `skip`. The index keeps no image bytes. `index()` only reads the original files, and
+every split goes into the same index. Run it once, then `open()` the saved file each time.
+
+| Dataset                 | Images | Original files | Index   |
+| ----------------------- | ------ | -------------- | ------- |
+| Oxford-IIIT Pet, train  | 3680   | 378 MB         | 131 KB  |
+| CIFAR-10, train         | 50,000 | 120 MB         | 1.26 MB |
+| ImageNet-1k, two shards | 8716   | 1.00 GB        | 341 KB  |
+
 Pass `image=`, `label=` or `classes=` when the columns or class names found automatically are wrong.
 
 - `out` must not exist yet; the call stops with an error instead of overwriting it.
@@ -98,13 +89,13 @@ Conditions of `filter()`: `split`, `label`, `min_width`, `min_height`, `min_size
 - Values given to `filter()` go to DuckDB as query parameters, never into the SQL text.
 - An image that is `NULL` in the original files raises an error when it is read.
 
-**Reading is slow in this version.** `images[i]`, `fetch()` and `dataset()` read through DuckDB from
-the original files. They return the right data, but DuckDB reads a whole row group to get one image.
-`dataset` reuses one DuckDB connection per process and drops it when pickled, so a `DataLoader`
-worker opens its own connection. `dataset.__getitems__(positions)` (used by a batched `DataLoader`)
-reads the whole batch in one query. `Selection.fetch()` uses one thread, so workers do not fight
-for the cores. A faster path that reads only the needed page is the next step; see
-`docs/index-plan.md`.
+**Any parquet compression works; fast random reads need Snappy or uncompressed files.** For these,
+the index holds the place of each image, and `fetch()` reads only the bytes around it from the
+original file. `read_offset` is `NULL` in the index for an image that cannot be read this way, for
+example in a zstd file. Such an image is read through DuckDB, which returns the same bytes but is
+slower. An index from an older duckroom version must be written again.
+
+On the three datasets above, every image read this way was byte-identical to the one DuckDB reads.
 
 ## `dataset()`
 
@@ -114,11 +105,12 @@ image, label = train[0]  # a PIL RGB image (or the transform result), and its la
 ```
 
 `dataset()` wraps a selection in a PyTorch-style dataset with `__len__`, `__getitem__` and
-`__getitems__` (one query for a batch of images). It reads the labels once and keeps them in memory.
-Images are decoded with Pillow (`Image.open(...).convert("RGB")`) when they are accessed. Each
-process opens one DuckDB connection lazily and reuses it; the connection is dropped when the dataset
-is pickled, so a `DataLoader` can send it to worker processes. `transform` is any callable that
-takes a PIL image; if the index has no label column, `dataset()` stops with an error.
+`__getitems__` (a whole batch in one call). It reads the labels and the places of the images once and
+keeps them in memory. Images are decoded with Pillow (`Image.open(...).convert("RGB")`) when they are
+accessed. A `DataLoader` can send the dataset to worker processes. Each process opens one DuckDB
+connection when it first reads an image; it is used only for images that have no place in the index.
+`transform` is any callable that takes a PIL image; if the index has no label column, `dataset()`
+stops with an error.
 
 ```python
 from torch.utils.data import DataLoader
@@ -126,8 +118,28 @@ from torch.utils.data import DataLoader
 loader = DataLoader(train, batch_size=32, num_workers=4)
 ```
 
-`dataset()` is a shortcut for the usual PIL decode, so it is not faster by itself: use a
-`DataLoader` with several workers to decode images in parallel.
+Use several workers: decoding takes most of the time, and duckroom does not make it faster.
+
+### Compared with `load_dataset()`
+
+Oxford-IIIT Pet, train split, files already in memory: keep the images with `size` >= median, drop
+exact duplicates, then read the 1841 images left in random order through a `DataLoader` with 4
+workers, with decoding and a resize to 224x224.
+
+| Reader                     | Images/s (min to max) | Prepare + clean | New files on disk |
+| -------------------------- | --------------------- | --------------- | ----------------- |
+| duckroom                   | 1912 (1903–1968)      | 0.58 s          | 0.13 MB           |
+| `load_dataset()`           | 1982 (1935–1990)      | 0.93 s          | 378 MB            |
+| Every image in a list, RAM | 1966 (1953–1969)      | 0.34 s          | 0                 |
+
+Median of 3 epochs; preparing and cleaning were timed once. Apple M5, 10 cores, 24 GiB RAM, Python
+3.15.2, `datasets` 5.2.0, DuckDB 2.0.1. The raw numbers are in
+`benchmarks/results/pet-train-in-ram-new/`.
+
+- duckroom is about as fast here, not faster. What it saves is the second copy of the dataset.
+- `load_dataset(streaming=True)` writes no copy either, but it shuffles only roughly and cannot read
+  the image at a given position.
+- A dataset larger than the RAM is **not measured yet**.
 
 ## Setup
 
@@ -155,6 +167,5 @@ DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension
   python -m pytest tests/test_selection.py -x -q
 ```
 
-The test files are `test_audit.py`, `test_dataset.py`, `test_index.py`, `test_optimize.py` and
-`test_selection.py`.
+The test files are `test_audit.py`, `test_dataset.py`, `test_index.py`, `test_pages.py` and `test_selection.py`.
 Tests that use Pet or CIFAR-10 are skipped when the dataset is not downloaded in `data/`.

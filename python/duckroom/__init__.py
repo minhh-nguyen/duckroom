@@ -3,7 +3,6 @@
 from duckroom.audit import AuditReport, Spread, audit
 from duckroom.dataset import ImageDataset, dataset
 from duckroom.index import index
-from duckroom.optimize import optimize
 from duckroom.selection import Selection, open
 
 __all__ = [
@@ -15,5 +14,4 @@ __all__ = [
     "dataset",
     "index",
     "open",
-    "optimize",
 ]

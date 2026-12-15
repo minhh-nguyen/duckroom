@@ -1,0 +1,159 @@
+import hashlib
+import random
+from pathlib import Path
+from typing import Literal
+
+import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from duckroom.index import index
+from duckroom.pages import fragment_starts, locate, read_image
+from duckroom.selection import Selection
+from duckroom.selection import open as open_index
+
+# Sizes around a 64 KiB fragment; text that repeats, so Snappy writes copies, and random bytes.
+Compression = Literal["snappy", "none", "zstd", "gzip", "lz4"]
+SIZES = (0, 1, 5000, 65531, 65532, 65536, 65537, 200_000)
+RANDOM = random.Random(0)
+IMAGES: list[bytes | None] = [
+    *(RANDOM.randbytes(size) for size in SIZES),
+    *((b"duckroom %d " % size * (size // 10 + 1))[:size] for size in SIZES[1:]),
+    None,
+    b"last",
+]
+
+
+def select(
+    folder: Path,
+    compression: Compression,
+    nullable: bool = True,
+    dictionary: bool = False,
+) -> Selection:
+    """Write IMAGES to a file with two row groups, and open its index."""
+    images = IMAGES if nullable else [image for image in IMAGES if image is not None]
+    schema = pa.schema([pa.field("image", pa.binary(), nullable=nullable)])
+    table = pa.table({"image": pa.array(images, pa.binary())}, schema=schema)
+    file = folder / "train.parquet"
+    pq.write_table(
+        table,
+        file,
+        compression=compression,
+        use_dictionary=dictionary,
+        row_group_size=9,
+    )
+    return open_index(index(file, out=folder / "idx" / "index.parquet"))
+
+
+def no_duckdb(*_: object) -> dict[int, bytes]:
+    raise AssertionError("read through DuckDB")
+
+
+@pytest.mark.parametrize("compression", ["snappy", "none"])
+@pytest.mark.parametrize("dictionary", [False, True])
+@pytest.mark.parametrize("nullable", [False, True])
+def test_images_are_read_without_duckdb(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    compression: Compression,
+    dictionary: bool,
+    nullable: bool,
+) -> None:
+    selection = select(tmp_path, compression, nullable, dictionary)
+    monkeypatch.setattr(Selection, "read_with_duckdb", no_duckdb)
+    images = [image for image in IMAGES if image is not None]
+    kept = selection.where("md5 IS NOT NULL")
+    assert kept.fetch(range(len(kept))) == images
+    assert kept[-1] == b"last"
+
+
+@pytest.mark.parametrize("compression", ["zstd", "gzip", "lz4"])
+def test_other_compressions_are_read_through_duckdb(
+    tmp_path: Path, compression: Compression
+) -> None:
+    selection = select(tmp_path, compression)
+    kept = selection.where("md5 IS NOT NULL")
+    assert kept.places["read_offset"].null_count == len(kept)
+    assert kept.fetch(range(len(kept))) == [i for i in IMAGES if i is not None]
+
+
+def test_one_fetch_mixes_both_ways_and_keeps_the_order(tmp_path: Path) -> None:
+    files: list[tuple[str, Compression]] = [("a", "snappy"), ("b", "zstd")]
+    for name, compression in files:
+        rows = pa.array([b"%s %d" % (name.encode(), i) for i in range(3)], pa.binary())
+        table = pa.table({"image": rows})
+        pq.write_table(table, tmp_path / f"{name}.parquet", compression=compression)
+    selection = open_index(index(tmp_path, out=tmp_path / "idx" / "index.parquet"))
+    assert selection.fetch([4, 0, 5, 2, 4]) == [b"b 1", b"a 0", b"b 2", b"a 2", b"b 1"]
+
+
+def test_an_empty_selection_has_no_places(tmp_path: Path) -> None:
+    empty = select(tmp_path, "snappy").where("size < 0")
+    assert len(empty.places["read_offset"]) == 0
+    assert empty.fetch([]) == []
+
+
+def test_page_version_2_is_read_through_duckdb(tmp_path: Path) -> None:
+    file = tmp_path / "train.parquet"
+    table = pa.table({"image": pa.array([b"one", b"two"], pa.binary())})
+    pq.write_table(table, file, data_page_version="2.0", use_dictionary=False)
+    selection = open_index(index(file, out=tmp_path / "index.parquet"))
+    assert selection.places["read_offset"].null_count == 2
+    assert selection.fetch([1, 0]) == [b"two", b"one"]
+
+
+def test_a_fragment_that_needs_an_earlier_one_is_refused() -> None:
+    raw = RANDOM.randbytes(65536)
+    literal = bytes([61 << 2]) + (65535).to_bytes(2, "little") + raw
+    copy = bytes([(4 - 1) << 2 | 2]) + (100).to_bytes(2, "little")  # 100 bytes back
+    length = bytes([0x84, 0x80, 0x04])  # 65540 as a varint
+    block = length + literal + copy
+    assert pa.Codec("snappy").decompress(block, 65540, asbytes=True)[:65536] == raw
+    assert fragment_starts(block, 65540) is None
+
+
+def test_the_places_are_in_the_index_for_sql(tmp_path: Path) -> None:
+    selection = select(tmp_path, "snappy")
+    con = duckdb.connect()
+    rows = con.execute(
+        "SELECT count(*), count(read_offset) FROM read_parquet(?)",
+        [str(selection.path)],
+    ).fetchall()
+    # Only the NULL image has no place.
+    assert rows == [(len(IMAGES), len(IMAGES) - 1)]
+
+
+def test_a_damaged_page_never_raises(tmp_path: Path) -> None:
+    """Bytes damaged anywhere in the column give no places, so DuckDB reads it and reports the damage."""
+    file = tmp_path / "train.parquet"
+    blobs = [RANDOM.randbytes(5000), b"duckroom " * 3000, RANDOM.randbytes(70000)] * 8
+    images = {hashlib.md5(blob).hexdigest(): blob for blob in blobs}
+    table = pa.table({"image": pa.array(blobs, pa.binary())})
+    pq.write_table(table, file, compression="snappy")
+    good = file.read_bytes()
+    chunk = pq.read_metadata(file).row_group(0).column(0)
+    start = chunk.dictionary_page_offset or chunk.data_page_offset
+    rng = random.Random(0)
+    for _ in range(300):
+        damaged = bytearray(good)
+        for _ in range(rng.choice([1, 2, 4])):
+            damaged[start + rng.randrange(chunk.total_compressed_size)] = rng.randrange(
+                256
+            )
+        file.write_bytes(damaged)
+        codec, found = locate(str(file), "image")
+        # A place for the md5 of a real image must give exactly that image.
+        for digest, place in found.items():
+            if digest in images:
+                read = damaged[
+                    place.read_offset : place.read_offset + place.read_length
+                ]
+                got = read_image(
+                    bytes(read),
+                    codec,
+                    place.raw_length,
+                    place.skip,
+                    len(images[digest]),
+                )
+                assert got == images[digest]

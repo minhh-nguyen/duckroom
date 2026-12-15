@@ -101,6 +101,30 @@ def test_another_version_is_an_error(images: Path, tmp_path: Path) -> None:
         _ = open_index(other)
 
 
+@pytest.mark.parametrize(
+    "record",
+    [
+        '{"version": 3}',
+        '{"version": 3, "files": [{}]}',
+        "not json",
+        "[]",
+        "null",
+        '"x"',
+    ],
+)
+def test_a_damaged_record_is_an_error(
+    images: Path, tmp_path: Path, record: str
+) -> None:
+    other = tmp_path / "other.parquet"
+    con = duckdb.connect()
+    _ = con.execute(
+        f"COPY (SELECT * FROM read_parquet('{images}')) TO '{other}' "
+        + f"(FORMAT parquet, KV_METADATA {{'duckroom_index': '{record}'}})"
+    )
+    with pytest.raises(ValueError, match="damaged"):
+        _ = open_index(other)
+
+
 def test_a_selection_survives_pickle(images: Path) -> None:
     train = open_index(images).filter(split="train", min_width=1)
     data = pickle.dumps(train)

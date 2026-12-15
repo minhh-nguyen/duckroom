@@ -38,6 +38,7 @@ class ImageDataset(Generic[T_co]):  # noqa: UP046
         self.images = images
         self.transform = transform
         self.labels = tuple(images.labels)
+        _ = images.places  # read once here, so that every worker gets it
         self.connection = None
 
     def __len__(self) -> int:

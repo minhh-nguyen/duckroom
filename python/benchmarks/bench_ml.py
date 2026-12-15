@@ -165,9 +165,9 @@ class Baseline:
         for name, count in counts.items():
             if name in expected:
                 value = count()
-                assert value == expected[name], (
-                    f"ml baseline differs for {name}: {value} != {expected[name]}"
-                )
+                assert (
+                    value == expected[name]
+                ), f"ml baseline differs for {name}: {value} != {expected[name]}"
 
 
 def measure_ml(

@@ -1,7 +1,7 @@
 """Compare the layouts of a parquet image dataset on this machine.
 
-Layouts: original, optimize() output, the index file duckroom.index() writes, and an ML
-baseline. The index layout reads images through DuckDB for now. The ML baseline reads the
+Layouts: original, the index file duckroom.index() writes, and an ML baseline. The ML
+baseline reads the
 original files with PyArrow and Pillow in one Python process, keeps image bytes in RAM, and
 runs only when the files fit in half the RAM. Times are local reads with files in the OS
 page cache. An HTTP server on this machine counts what DuckDB asks for.
@@ -46,7 +46,6 @@ def parse_args() -> argparse.Namespace:
     _ = parser.add_argument("--reps", type=int, default=10, help="repeats per workload")
     _ = parser.add_argument("--image", default="image.bytes", help="image column")
     _ = parser.add_argument("--label", default="labels", help="label column")
-    _ = parser.add_argument("--row-group-size", type=int, default=0, help="row group")
     _ = parser.add_argument(
         "--layouts", default=",".join(ALL_LAYOUTS), help=", ".join(ALL_LAYOUTS)
     )
@@ -69,7 +68,6 @@ def main() -> None:
     sources = sorted(glob.glob(pattern))
     if not sources:
         raise SystemExit(f"no file matches {pattern}")
-    rows_per_group = cast(int, args.row_group_size) or None
     reps = cast(int, args.reps)
     bench = Bench(sources, cast(str, args.image), cast(str, args.label), layouts, skip)
     bench.choose_workloads()
@@ -80,7 +78,7 @@ def main() -> None:
 
     raw: Raw = []
     with tempfile.TemporaryDirectory() as temporary:
-        files, build_rows = bench.build(pattern, Path(temporary), reps, rows_per_group)
+        files, build_rows = bench.build(pattern, Path(temporary), reps)
         check_rows = bench.check(files)
         raw += build_rows + check_rows + bench.layout_rows(files)
         expected = {
@@ -107,7 +105,6 @@ def main() -> None:
         bench,
         layouts=layouts,
         reps=reps,
-        rows_per_group=rows_per_group,
         batches=len(batches),
         http_measured=http_measured,
         ram_measured=ram_measured,

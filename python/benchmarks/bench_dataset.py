@@ -4,7 +4,6 @@
 
 import os
 import random
-import shutil
 from collections import defaultdict
 from functools import partial
 from pathlib import Path
@@ -31,7 +30,6 @@ from benchmarks.bench_common import (
     total_bytes,
 )
 from duckroom import index as write_index
-from duckroom import optimize
 from duckroom.selection import Selection
 from duckroom.selection import open as open_selection
 
@@ -53,7 +51,7 @@ class Bench:
         self.layouts: tuple[str, ...] = layouts
         self.skip: set[str] = skip
         self.cores: int = os.cpu_count() or 1
-        # A row's id is its row number over all files, the same number optimize() gives it.
+        # A row's id is its row number over all files, the same number index() gives it.
         self.file_rows: list[int] = [footer(file).num_rows for file in sources]
         self.rows: int = sum(self.file_rows)
         self.size_threshold: int = 0  # median size: "size >= it" keeps half
@@ -224,27 +222,10 @@ class Bench:
     # -- building and checking the layouts ----------------------------------------
 
     def build(
-        self, pattern: str, tmp: Path, reps: int, rows_per_group: int | None
+        self, pattern: str, tmp: Path, reps: int
     ) -> tuple[dict[str, list[str]], Raw]:
         raw: Raw = []
         built: dict[str, list[str]] = {"original": self.sources}
-        if "optimized" in self.layouts:
-            for rep in range(-1, reps):
-                target = tmp / f"run{rep}"
-                elapsed = timed(
-                    lambda target=target: optimize(
-                        pattern, out=target, row_group_size=rows_per_group
-                    )
-                )
-                if rep >= 0:
-                    put(raw, "run_optimize", self.cores, "optimized", rep, elapsed)
-                shutil.rmtree(target)
-            built["optimized"] = [
-                str(file)
-                for file in optimize(
-                    pattern, out=tmp / "optimized", row_group_size=rows_per_group
-                ).files
-            ]
         if "index" in self.layouts:
             index_path = tmp / "index.parquet"
             for rep in range(-1, reps):

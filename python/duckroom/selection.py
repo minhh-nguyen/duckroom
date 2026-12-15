@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import random
@@ -13,8 +14,10 @@ from pathlib import Path
 from typing import cast
 
 import duckdb
+import pyarrow as pa
 
 from duckroom.index import INDEX_VERSION, file_record
+from duckroom.pages import read_image
 from duckroom.source import INDEX_KEY, quote
 
 # Rows of the index whose id is in the selection: the first "?" is the index path.
@@ -36,6 +39,7 @@ class Selection:
     splits: tuple[str, ...]  # every split of the index, to check split=...
     files: tuple[str, ...]  # the original files, as absolute paths
     bases: tuple[int, ...]  # the id of the first image of each original file
+    codecs: tuple[str, ...]  # compression of the images in each original file
     image_sql: str  # SQL expression for the image bytes in an original file
 
     def __repr__(self) -> str:
@@ -62,6 +66,27 @@ class Selection:
             [],
         )
         return [cast(int | None, row[0]) for row in rows]
+
+    @cached_property
+    def places(self) -> dict[str, pa.Int64Array]:
+        """Return where each image left lies in its original file, in the same order as ids.
+
+        Read from the index once, then kept on this selection. A NULL read_offset means that
+        the image can only be read with its whole page.
+        """
+        con = duckdb.connect()
+        try:
+            table = con.sql(
+                "SELECT read_offset, read_length, raw_length, skip, size "
+                + f"FROM read_parquet(?) WHERE {IN_SELECTION} ORDER BY id",
+                params=[str(self.path), list(self.ids)],
+            ).to_arrow_table()
+        finally:
+            con.close()
+        return {
+            name: cast(pa.Int64Array, table.column(name).combine_chunks())
+            for name in table.column_names
+        }
 
     def filter(
         self,
@@ -137,15 +162,63 @@ class Selection:
     ) -> list[bytes]:
         """Return the bytes of the images at these positions, in this order.
 
-        This reads through DuckDB: correct, but it can scan the whole original file.
-        Pass con to reuse a connection; otherwise a one-thread connection is opened
-        and closed here.
+        An image with a known place is read straight from its file. The others are read through
+        DuckDB, which is correct but can scan much of the original file. Only they use con;
+        without it a one-thread connection is opened and closed here.
         """
-        wanted = [self.id_at(position) for position in positions]
+        ids = [self.id_at(position) for position in positions]
+        # A negative position counts from the end.
+        rows = {image: p % len(self) for image, p in zip(ids, positions, strict=True)}
+        found = self.read_places(rows)
+        missing = [image for image in rows if image not in found]
+        if missing:
+            found.update(self.read_with_duckdb(missing, con))
+        for image in rows:
+            if image not in found:
+                raise ValueError(
+                    f"Image {image} has no bytes: it is NULL in the original"
+                )
+        return [found[image] for image in ids]
+
+    def read_places(self, rows: dict[int, int]) -> dict[int, bytes]:
+        """Read the images whose place is known. rows maps an id to its row in places."""
+        by_file: dict[int, list[tuple[int, int, int]]] = {}
+        if not rows:
+            return {}
+        places = self.places
+        for image, row in rows.items():
+            offset = cast(int | None, places["read_offset"][row].as_py())
+            if offset is not None:
+                by_file.setdefault(self.file_of(image), []).append((offset, image, row))
+        found: dict[int, bytes] = {}
+        for number, reads in by_file.items():
+            # Unbuffered: a buffer would read more than the image needs.
+            with builtins.open(self.files[number], "rb", buffering=0) as file:
+                for offset, image, row in sorted(reads):
+                    length, raw_length, skip, size = (
+                        cast(int, places[name][row].as_py())
+                        for name in ("read_length", "raw_length", "skip", "size")
+                    )
+                    _ = file.seek(offset)
+                    data = file.read(length)
+                    if len(data) != length:
+                        raise ValueError(
+                            f"{self.files[number]!r} ends inside image {image}; "
+                            + "write the index again"
+                        )
+                    found[image] = read_image(
+                        data, self.codecs[number], raw_length, skip, size
+                    )
+        return found
+
+    def read_with_duckdb(
+        self, images: list[int], con: duckdb.DuckDBPyConnection | None
+    ) -> dict[int, bytes]:
+        """Read images by their row number; an image that is NULL is not in the result."""
         rows_by_file: dict[int, list[int]] = {}
-        for image_id in set(wanted):
-            number = bisect_right(self.bases, image_id) - 1
-            rows_by_file.setdefault(number, []).append(image_id - self.bases[number])
+        for image in images:
+            number = self.file_of(image)
+            rows_by_file.setdefault(number, []).append(image - self.bases[number])
         found: dict[int, bytes] = {}
         # One thread: a DataLoader worker has its own process, and more threads here fight the
         # other workers for the same cores.
@@ -161,19 +234,16 @@ class Selection:
                     [self.files[number], rows],
                 ).fetchall()
                 for row, data in result:  # pyright: ignore[reportAny]
-                    if data is not None:  # a NULL image is reported below
+                    if data is not None:
                         found[self.bases[number] + cast(int, row)] = cast(bytes, data)
         finally:
             if con is None:
                 connection.close()
-        images: list[bytes] = []
-        for image_id in wanted:
-            if image_id not in found:
-                raise ValueError(
-                    f"Image {image_id} has no bytes: it is NULL in the original"
-                )
-            images.append(found[image_id])
-        return images
+        return found
+
+    def file_of(self, image: int) -> int:
+        """Return the number of the original file that holds this id."""
+        return bisect_right(self.bases, image) - 1
 
     def id_at(self, position: int) -> int:
         """Return the id at a position; a negative position counts from the end."""
@@ -265,14 +335,29 @@ def open(path: str | os.PathLike[str]) -> Selection:
                 f"{str(index_path)!r} is not an index written by duckroom.index()"
             )
         text = str(found[0][0])  # pyright: ignore[reportAny]
-        record = cast(dict[str, object], json.loads(text))
+        try:
+            record = cast(dict[str, object], json.loads(text))
+        except json.JSONDecodeError as error:
+            raise damaged(index_path) from error
+        if not isinstance(record, dict):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise damaged(index_path)
         if record.get("version") != INDEX_VERSION:
             raise ValueError(
                 f"The index has version {record.get('version')!r}; this duckroom reads "
                 + f"version {INDEX_VERSION}. Write the index again"
             )
-        records = cast(list[dict[str, object]], record["files"])
-        check_files(index_path.parent, records)
+        try:
+            records = cast(list[dict[str, object]], record["files"])
+            check_files(index_path.parent, records)
+            selection_fields = (
+                cast(str | None, record["label"]),
+                cast(list[str] | None, record["classes"]),
+                cast(str, record["image"]),
+                tuple(cast(int, r["base"]) for r in records),
+                tuple(str(r["codec"]) for r in records),
+            )
+        except (KeyError, TypeError) as error:
+            raise damaged(index_path) from error
         ids = con.execute(
             "SELECT id FROM read_parquet(?) ORDER BY id", [str(index_path)]
         ).fetchall()
@@ -282,16 +367,24 @@ def open(path: str | os.PathLike[str]) -> Selection:
         ).fetchall()
     finally:
         con.close()
-    classes = cast(list[str] | None, record["classes"])
+    label, classes, image_sql, bases, codecs = selection_fields
     return Selection(
         index_path,
         tuple(int(row[0]) for row in ids),  # pyright: ignore[reportAny]
-        cast(str | None, record["label"]),
+        label,
         None if classes is None else tuple(classes),
         tuple(str(row[0]) for row in splits),  # pyright: ignore[reportAny]
         tuple(os.path.normpath(index_path.parent / str(r["path"])) for r in records),
-        tuple(cast(int, r["base"]) for r in records),
-        cast(str, record["image"]),
+        bases,
+        codecs,
+        image_sql,
+    )
+
+
+def damaged(index_path: Path) -> ValueError:
+    """Return the error for an index whose record is not what index() writes."""
+    return ValueError(
+        f"The record inside {str(index_path)!r} is damaged or incomplete; write the index again"
     )
 
 

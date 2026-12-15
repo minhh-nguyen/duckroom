@@ -58,7 +58,6 @@ import duckroom
 
 data = "data/AI-Lab-Makerere_beans"
 print(duckroom.audit(data))
-duckroom.optimize(data, split="train", out="data/beans-optimized")
 ```
 
 ### Good to know
