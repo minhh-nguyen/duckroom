@@ -14,4 +14,4 @@ compile_commands.json
 vcpkg/
 .*/
 python/beans/
-python/beans/
+python/data/
