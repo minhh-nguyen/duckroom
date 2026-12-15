@@ -12,6 +12,10 @@ those columns to decide which images go to the model. A thin loader then reads t
 so that SQL can filter it and fetch single images without reading everything. Step 2 is
 `manifest()`, step 3 is `dataset()`.
 
+**Result, 2026-12-15:** `optimize()` is written and measured. It is a clear gain for metadata filters,
+a small one for training from a local disk, and a simulated network made random reads **slower**. See
+"Benchmark of `optimize()`" below.
+
 `audit()` is **not** in that order. It comes after the loader, as step 4, and until it exists the
 SQL queries in this file do the same job. The pipeline table and the example below use this order.
 
@@ -40,7 +44,7 @@ Python steps, in the order to work on them.
 
 | Step                     | What it does                                                                                                                                                                                                                                                 | Status                  |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
-| 1. `duckroom.optimize()` | Rewrites an image parquet: metadata as columns, one image per page, page index                                                                                                                                                                               | **to build next**       |
+| 1. `duckroom.optimize()` | Rewrites an image parquet: metadata as columns, one image per page, page index                                                                                                                                                                               | exists                  |
 | 2. `duckroom.manifest()` | Writes the chosen rows to a small parquet: `file`, `file_row_number`, `md5`, width, height, size, label, split, source, bucket; for an optimized file, `id`, label, split. Reproducible. Later runs reuse the metadata without reading the image bytes again | to build                |
 | 3. `duckroom.dataset()`  | Thin loader that reads the rows the manifest names, for PyTorch. Local files only in v0.1                                                                                                                                                                    | to build                |
 | 4. `duckroom.audit()`    | Report: format, size and width spread, class balance, exact duplicates, train/test leakage, declared AI images, and the two kinds of `NULL` header                                                                                                           | later, after the loader |
@@ -264,25 +268,8 @@ one.
 ## What `optimize()` must do
 
 Parquet is built to scan many rows of small columns. Training needs a few random rows of one huge
-column. Measured on beans train (1034 images, 144 MB, row groups of 100), DuckDB 2.0.1, bytes sent
-by a local HTTP server:
-
-| Problem                                  | Now                              | After                              |
-| ---------------------------------------- | -------------------------------- | ---------------------------------- |
-| Fetch 1 image (0.12 MB)                  | 14 MB                            | 0.43 MB, 5 requests                |
-| Fetch 3 images                           | 42.8 MB                          | 0.68 MB, 13 requests               |
-| **Batch of 32 random images** (4.4 MB)   | **130 MB**                       | **6.45 MB, 56 requests**           |
-| **One random epoch, read on local disk** | **0.31 s**                       | **0.05 s**                         |
-| Filter on `width`                        | 145 MB, reads every image        | 0.26 MB, reads a stored column     |
-| Snappy on JPEG                           | 143.7 MB, the same as without it | no compression on the image column |
-
-The batch row is the one that matters for training, and it was measured on another machine. On the
-local disk, the read of one epoch falls from 0.31 s to 0.05 s, about 6 times faster. Decode still
-dominates (1.75 s), so this does not make training fast; it removes the read from the way.
-
-**56 requests for one batch is the new risk.** Each request has a cost on S3, whatever its size.
-Measure requests per second, not only bytes, and compare with the original file before you believe
-the gain.
+column. `optimize()` stores the metadata as columns and gives every image its own page, so DuckDB can
+skip the images a query does not need. The measured effect is in the benchmark section below.
 
 Input: a parquet dataset. Output: new parquet files; the original is never changed.
 
@@ -304,7 +291,7 @@ pq.write_table(table, out, compression="none", use_dictionary=False, row_group_s
 
 Write one row group at a time (`ParquetWriter`), so a dataset larger than memory works.
 
-Tests to write: every image has the same bytes before and after; `id` is sorted and unique over
+Covered by the tests: every image has the same bytes before and after; `id` is sorted and unique over
 several files; the page index exists and the image column is uncompressed; `NULL` and broken images
 are kept; class names survive; a filter by `id` returns the right image and label.
 
@@ -312,8 +299,95 @@ Not in scope: a loader that reads by byte offset. After a file is rewritten, old
 wrong bytes without an error, and the page index already gives most of the gain. `md5` shows that
 bytes changed later; it does not show that an image was broken from the start.
 
-**When to stop:** the numbers above are bytes, not time. If on real S3 the new file is not clearly
-faster than the original, keep the metadata columns and drop the random-access part.
+**When to stop:** if on real S3 the new file is not clearly faster than the original, keep the
+metadata columns and drop the random-access part. The simulation below already points that way.
+
+## Benchmark of `optimize()`, 2026-12-15
+
+Beans train, 1034 images, Apple M5, 10 threads, DuckDB 2.0.1, file in the OS page cache, median of 10
+runs. Script: `python/benchmarks/local_benchmark.py`. Results and a chart:
+`python/benchmarks/results/beans-local/`.
+
+### On the local disk
+
+| Work                                      | Original | Optimized | Gain      |
+| ----------------------------------------- | -------- | --------- | --------- |
+| Filter on `width`                         | 9.9 ms   | 0.5 ms    | 19.9×     |
+| Random epoch, read only                   | 292 ms   | 45 ms     | 6.5×      |
+| Fetch 1 image                             | 1.9 ms   | 0.54 ms   | 3.5×      |
+| Read every image in order                 | 17.5 ms  | 15.0 ms   | 1.16×     |
+| **Random epoch, read + decode + resize**  | 2154 ms  | 1925 ms   | **1.12×** |
+| Count by label                            | 0.79 ms  | 1.00 ms   | 0.78×     |
+| Read the original into RAM once, then use | 17 ms    | -         | -         |
+
+- **The page index brings most of the read gain.** The same file without it needs 230 ms per epoch:
+  no compression saves 62 ms, the index saves 185 ms.
+- **The cost is small.** The rewrite takes 0.29 s and the file grows by 0.9%. On read time alone the
+  rewrite pays for itself in the second epoch.
+- **Training gets 12% faster, not 6.5×,** because decode takes about 1.9 s of the epoch.
+- **If the dataset fits in RAM, `optimize()` is not the answer for reading.** Loading the original
+  once takes 17 ms, and every later epoch reads for free.
+
+### Over HTTP, no network delay
+
+Bytes and requests that DuckDB asks from a server on the same machine:
+
+| Work                              | Original         | Optimized         |
+| --------------------------------- | ---------------- | ----------------- |
+| Filter on `width`                 | 144 MB, 74 GET   | 0.26 MB, 1 GET    |
+| Fetch 1 image                     | 13.8 MB, 8 GET   | 0.41 MB, 6 GET    |
+| Batch of 32 random images         | 130 MB, 67 GET   | 7.5 MB, 62 GET    |
+| Random epoch, 33 batches          | 4448 MB, 2283 GET | 167 MB, 2302 GET |
+| The original file once, in order  | 144 MB, 74 GET   | -                 |
+
+Even here, one random epoch over the optimized file moves more bytes than the whole original file.
+
+### Over HTTP, simulated delay
+
+A separate check, not part of the script: the same server waits 30 ms before every answer and shares
+one bandwidth limit. Batches and single images are the median of 5; the last two rows are one run.
+
+| Work                                 | 30 ms, 10 Gbit/s | 30 ms, 1 Gbit/s |
+| ------------------------------------ | ---------------- | --------------- |
+| 1 image, original                    | 121 ms           | 212 ms          |
+| 1 image, optimized                   | 216 ms           | 214 ms          |
+| Batch of 32, original                | 234 ms           | 1123 ms         |
+| Batch of 32, optimized               | 304 ms           | 723 ms          |
+| **Random epoch, optimized**          | **9.8 s**        | **23.6 s**      |
+| **The original file once, in order** | **0.25 s**       | **1.3 s**       |
+
+- **With delay, the optimized file is slower for one image and for a batch, unless bandwidth is the
+  limit.** It saves bytes, not round trips.
+- **DuckDB reads more when the server is slow:** a batch of 32 grows from about 7 MB to 45-75 MB, and
+  an epoch to about 2 GB. The cause is not known yet; a prefetch that adapts to the delay is a guess.
+  So the 7.5 MB above is **not** what a real network will see.
+- **Downloading the file once beats remote random reads** by 18 to 39 times here, in the first epoch.
+
+This is a simulation, not S3. It is enough to change the order of the work, not enough to publish.
+
+### Is the benchmark correct?
+
+Yes, for what it claims. It checks that all layouts return the same rows, uses a new connection for
+every measurement, shuffles the order, keeps every repeat, and has a layout without the page index. A
+second run gave the same times within about 5% for every epoch and image read; queries under 1 ms
+moved more. The server sends as many bytes as it counts. Limits:
+
+- **No network time.** The HTTP part counts bytes with no delay, and the delay changes the bytes.
+- **One small, clean dataset** that fits in RAM: every image is 500×500, the page cache is warm.
+- **`0.26 MB` for the width filter is one 256 KiB read,** not the size of the column, which is about
+  27 KB here. Do not scale it to a larger file.
+- **The batch counts vary between runs** (7.5 and 6.8 MB), because the order of the threads does.
+- **The column `labels` is fixed in the script,** so another dataset needs a change.
+
+### Verdict
+
+1. **Keep `optimize()` for the metadata columns.** Filtering without reading images is the strong,
+   certain gain, on disk and over a network.
+2. **Do not sell it as faster training.** The honest number is 12% on a local disk.
+3. **Do not train with random reads over a network.** Download once, then read locally. This is also
+   the simple answer to "cloud storage, then a local cache" at the end of this file.
+4. **The random-access gain is for local data larger than RAM.** This is the case it should win, and
+   it is not measured yet.
 
 ## The manifest
 
@@ -485,9 +559,10 @@ Where the normal flow is better: fewer dependencies (duckroom adds DuckDB and a 
 
 ## Next work
 
-1. Write `optimize()`, with the tests listed above.
-2. Measure `optimize()` on real S3, same region: images per second with decode included, and the
-   number of requests. Compare the original file, the optimized file and Lance.
+1. Measure `optimize()` on a local dataset larger than RAM, with a cold cache. Compare the original
+   file and Lance, with decode in several workers.
+2. Find out why DuckDB reads more when the server is slow, and whether a setting stops it. Measure on
+   real S3, same region, only if it does; otherwise the rule is: download first.
 3. Write `manifest()`, then `dataset()`. Then the demo: small CNN, accuracy, epoch time.
 4. Run `audit()` on a messy dataset. Candidate: `microsoft/cats_vs_dogs` (722 MB). Its first 300
    images have 200 different sizes, and 41 have a camera tag, from 36 models. It has only a train

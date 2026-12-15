@@ -20,6 +20,7 @@ class Spread:
     median: int
     max: int
 
+    @override
     def __str__(self) -> str:
         return f"{self.min}..{self.max} (median {self.median})"
 
@@ -145,7 +146,7 @@ def build_report(
         """
     ).fetchall()[0]
     return AuditReport(
-        rows=row[0],
+        rows=row[0],  # pyright: ignore[reportAny]
         splits=count_by(con, "split"),
         classes=(
             {}
