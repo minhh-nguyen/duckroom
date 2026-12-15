@@ -8,6 +8,10 @@ duckroom reads an image folder, a parquet file or a Hub URL, and returns metadat
 format, width, height, size, EXIF, GPS, C2PA and the declared AI label. A training script uses
 those columns to decide which images go to the model. A thin loader then reads the chosen rows.
 
+**New direction, 2026-12-15: `index()` first.** It reads images from the original parquet files through a
+small index, instead of writing every image again. The plan is in `docs/index-plan.md`, and it replaces
+the order below.
+
 **Direction, 2026-12-14: parquet first.** Step 1 is `optimize()`: it rewrites an image parquet file
 so that SQL can filter it and fetch single images without reading everything. Step 2 is
 `manifest()`, step 3 is `dataset()`.
@@ -332,13 +336,13 @@ runs. Script: `python/benchmarks/local_benchmark.py`. Results and a chart:
 
 Bytes and requests that DuckDB asks from a server on the same machine:
 
-| Work                              | Original         | Optimized         |
-| --------------------------------- | ---------------- | ----------------- |
-| Filter on `width`                 | 144 MB, 74 GET   | 0.26 MB, 1 GET    |
-| Fetch 1 image                     | 13.8 MB, 8 GET   | 0.41 MB, 6 GET    |
-| Batch of 32 random images         | 130 MB, 67 GET   | 7.5 MB, 62 GET    |
-| Random epoch, 33 batches          | 4448 MB, 2283 GET | 167 MB, 2302 GET |
-| The original file once, in order  | 144 MB, 74 GET   | -                 |
+| Work                             | Original          | Optimized        |
+| -------------------------------- | ----------------- | ---------------- |
+| Filter on `width`                | 144 MB, 74 GET    | 0.26 MB, 1 GET   |
+| Fetch 1 image                    | 13.8 MB, 8 GET    | 0.41 MB, 6 GET   |
+| Batch of 32 random images        | 130 MB, 67 GET    | 7.5 MB, 62 GET   |
+| Random epoch, 33 batches         | 4448 MB, 2283 GET | 167 MB, 2302 GET |
+| The original file once, in order | 144 MB, 74 GET    | -                |
 
 Even here, one random epoch over the optimized file moves more bytes than the whole original file.
 

@@ -1,0 +1,225 @@
+# Plan: `duckroom.index()`
+
+Decided on 2026-12-15. This replaces "`optimize()` first" in `IDEA.md`.
+
+## Goal
+
+Filter images with SQL and read any image at random from the **original** parquet files, without a
+second copy of the dataset. The only new file is a small index.
+
+Why not `optimize()`: it writes every image again, so the dataset takes twice the disk. In return a
+whole epoch with decoding was only 1.1 to 1.3 times faster on large images, and not faster on small
+ones. `optimize()` stays as an option, and gets no new work.
+
+## Decisions
+
+- Write it in **Python first**. Move a step to C++ only when a measurement on ImageNet shows that the
+  step is too slow. The API does not change, and both versions must write the same index.
+- Published numbers come only from datasets that papers use: **CIFAR-10, Oxford-IIIT Pet and
+  ImageNet-1k** (4 train shards). beans, cats_vs_dogs and Alzheimer_MRI are for testing only.
+- Minh writes the code. Claude explains, reviews and measures.
+
+## How it works
+
+A parquet writer compresses many images together in one page (up to 14.6 MB on beans), so reading one
+image means decompressing the whole page. But the C++ Snappy library compresses in independent
+fragments: every 64 KiB of raw data is compressed on its own. If we know where each fragment starts,
+we can begin in the middle of a page.
+
+To read one image at raw position `start`, with `size` bytes:
+
+1. First fragment: `start // 65536`. Last fragment: `(start + size - 1) // 65536`.
+2. Read the compressed bytes of these fragments from the original file.
+3. Put the raw length in front (a Snappy block starts with it, as a varint) and decompress.
+4. Cut the image out of the result.
+
+### Prototype result, 2026-12-15
+
+Every image was byte-identical to what DuckDB reads. All pages of these four files could be indexed.
+
+| Dataset       | Images | Index size      | Batch of 32: DuckDB | Batch of 32: index |
+| ------------- | ------ | --------------- | ------------------- | ------------------ |
+| beans         | 1034   | 40 KB (0.03%)   | 10.2 ms             | 0.94 ms            |
+| Pet           | 3680   | 133 KB (0.04%)  | 18.0 ms             | 1.10 ms            |
+| Alzheimer_MRI | 5120   | 152 KB (0.67%)  | 2.0 ms              | 0.23 ms            |
+| CIFAR-10      | 50,000 | 1383 KB (1.16%) | 6.3 ms              | 0.27 ms            |
+
+Do not publish these times: another benchmark was running, and the index was read by plain Python
+while DuckDB ran a SQL query.
+
+## The API
+
+Many machine learning engineers do not write SQL, so every common task has a plain Python method. SQL
+stays available for the rest.
+
+```python
+duckroom.index("pet/data", split="train", out="pet.index.parquet")
+images = duckroom.open("pet.index.parquet")
+
+train = images.filter(min_width=256, min_height=256).drop_duplicates()
+
+len(train)     # number of images left
+train[0]       # the bytes of the first image left
+train.ids      # their ids in the original dataset
+train.labels   # their labels, in the same order
+```
+
+| Method                        | What it does                                              |
+| ----------------------------- | --------------------------------------------------------- |
+| `filter(...)`                 | Keep the images that meet all conditions                  |
+| `drop_duplicates()`           | Keep the first of several byte-identical images           |
+| `sample(n, seed=0)`           | Choose `n` random images, the same ones for the same seed |
+| `where("width > 2 * height")` | The same as `filter`, with a SQL condition                |
+| `fetch([0, 5, 9])`            | The bytes of several images, in this order                |
+
+Conditions of `filter()`: `min_width`, `min_height`, `min_size`, `format`, `label`, `device`,
+`exclude_declared_ai`. Start with these; add one only when a user needs it.
+
+Rules:
+
+- Every method returns a new selection of the same type and changes nothing, so calls can be chained.
+- `train[i]` and `fetch()` count **inside the selection**. `train.ids` gives the original ids.
+- `label` accepts the class name (`"Abyssinian"`) or its number. `source.py` already reads the names.
+- An unknown column, label or format is an error that lists the valid ones, never an empty result.
+- An image without a readable width does not pass `min_width`.
+- `exclude_declared_ai` drops images whose file declares it. It does not detect AI images.
+- Values go to DuckDB as query parameters, never pasted into the SQL text. `where()` is SQL by design,
+  so it must not receive text from strangers.
+
+A selection has `len()` and `[i]`, so the PyTorch part is short:
+
+```python
+class Photos(Dataset):
+    def __init__(self, images, transform):
+        self.images, self.labels, self.transform = images, images.labels, transform
+
+    def __len__(self):
+        return len(self.images)
+
+    def __getitem__(self, i):
+        image = Image.open(io.BytesIO(self.images[i])).convert("RGB")
+        return self.transform(image), self.labels[i]
+```
+
+duckroom returns bytes; decoding stays with the user. The index is a normal parquet file, so SQL on it
+works in plain DuckDB, without the extension.
+
+## The index file
+
+One row per image, in the order of the original rows.
+
+| Column                                               | Meaning                                             |
+| ---------------------------------------------------- | --------------------------------------------------- |
+| `id`                                                 | Row number over all files, from 0                   |
+| `file`                                               | Number of the original file, see the metadata below |
+| `read_offset`, `read_length`                         | Which bytes to read from the original file          |
+| `raw_length`                                         | Size of these bytes after decompression             |
+| `skip`                                               | Where the image starts in the decompressed bytes    |
+| `size`                                               | Size of the image in bytes                          |
+| `md5`                                                | Checksum of the image                               |
+| `width`, `height`, `format`, `device`, `source_type` | From `image_metadata()`                             |
+| label and other small columns                        | Copied from the original                            |
+
+File metadata: format version, codec, and for each original file its path (relative to the index),
+size and a checksum of its footer. `open()` stops with an error if one of them no longer matches.
+
+This layout is not measured yet: the prototype kept the fragment positions in a second table. Check
+that the index stays near 1% of the dataset or less.
+
+## Steps
+
+### 0. Is it worth building? (Claude measures)
+
+Compare the prototype with `load_dataset()` from Hugging Face on Pet and CIFAR-10: preparation time,
+extra disk, random read time, and a whole epoch with decoding. Run it on a machine with no other work.
+
+- **Go on** if random reads are about as fast and the extra disk is much smaller.
+- **Stop and think** if reads are clearly slower.
+
+### A. The simple API: `duckroom/selection.py`
+
+This part needs only the metadata columns, so it does **not** depend on step 0 or on steps 1 to 3.
+
+1. `index()` writes the metadata columns only, without image positions.
+2. `open()`, `filter()`, `drop_duplicates()`, `sample()`, `where()`, `ids`, `labels`.
+3. `train[i]` and `fetch()` read through DuckDB from the original files. This is slow, but correct.
+
+Steps 1 to 5 then replace only the reading inside `fetch()`. The user's code stays the same, and the
+slow version is the answer to test the fast one against.
+
+Done when: each method gives the same ids as the SQL query written by hand, on Pet and CIFAR-10, and
+every error case above has a test.
+
+### 1. Page headers: `duckroom/pages.py`
+
+Input: a parquet file and the image column. Output: every page with its type, data offset, compressed
+size and raw size. Page headers use the Thrift compact protocol. `pq.read_metadata()` gives the start
+of a column chunk, not of its pages.
+
+Done when: for each column chunk, headers plus data add up to `total_compressed_size`.
+
+### 2. Snappy fragments
+
+Walk the Snappy tags of a page and note the file offset at every 64 KiB of raw data. If a copy reaches
+back over a fragment border, or an element crosses one, the page is not indexable this way.
+
+Done when: every fragment decompresses alone, and together they equal the whole page.
+
+### 3. Find the images in a page
+
+A PLAIN value is a 4-byte length, then the bytes. Two places hold images: **dictionary pages** (most
+images in our files are there) and PLAIN data pages. A v1 data page starts with definition levels,
+which must be skipped. To match a row with its image, compare md5 values: DuckDB gives the md5 of each
+row, so the dictionary indices do not have to be decoded.
+
+Done when: every non-null row has a position.
+
+### 4. Write the index
+
+Reuse `source.py` (columns, split) and from `optimize.py` the ids over several shards, the temporary
+file and the refusal to overwrite.
+
+Add the positions to the index from step A.
+
+Done when: the index opens in plain DuckDB, and two runs give the same rows.
+
+### 5. `open()` and `fetch()`
+
+Read with `os.pread`, decompress with `pyarrow.Codec`. The object must survive pickling, because
+PyTorch sends it to worker processes: keep only paths, and open the files in each worker.
+
+Done when: every image of CIFAR-10 and Pet is byte-identical to DuckDB's, also with
+`DataLoader(num_workers=8)`.
+
+### 6. Other files
+
+| Case                                      | Behaviour                          |
+| ----------------------------------------- | ---------------------------------- |
+| Not compressed                            | Read the image bytes directly      |
+| zstd, gzip, or a Snappy page from step 2  | Read and decompress the whole page |
+| Original file changed or missing          | Error that names the file          |
+| Image is NULL                             | Keep the row, no position          |
+| Damaged page header                       | Error, never wrong bytes           |
+| Encrypted file, list of images in one row | Error: not supported               |
+
+### 7. Benchmark
+
+Add the layout "original + index" and `load_dataset()`, and a column for extra disk. Keep only the
+three official datasets in `run_all.sh`. Then run ImageNet: check its codec, columns and number of
+classes first.
+
+### 8. C++, only if step 7 asks for it
+
+Add a table function to the extension and call it from `index()`. Check every offset against the
+buffer size. The Python version is the reference.
+
+## Risks
+
+- `load_dataset()` may be good enough for most users. Step 0 answers this.
+- Decoding takes most of an epoch, so training may not get faster. Do not promise that it does.
+- ImageNet may not use Snappy. Then each read needs a whole page.
+- The 64 KiB fragments are how the C++ Snappy library works, not a rule of the format. Step 2 checks
+  every page, so another writer makes reads slower, not wrong.
+- On cloud storage each image can be one request. Not measured.
+- New or not? Spotify's RAP also indexes existing parquet files, but reads whole pages when a file was
+  not prepared. No tool found that starts inside a Snappy page, after a short search only.
