@@ -61,6 +61,7 @@ def index(
                 f"The label column {source.label!r} clashes with an index column; "
                 + "rename it first"
             )
+        target.parent.mkdir(parents=True, exist_ok=True)
         write_index(con, source, target)
     finally:
         con.close()
@@ -95,6 +96,7 @@ def write_index(con: duckdb.DuckDBPyConnection, source: Source, target: Path) ->
             "version": INDEX_VERSION,
             "files": [file_record(file, target.parent) for file in source.files],
             "classes": source.classes,
+            "label": source.label,
         }
     )
     # DuckDB writes the metadata in the COPY itself; quotes in the JSON are doubled for SQL.
