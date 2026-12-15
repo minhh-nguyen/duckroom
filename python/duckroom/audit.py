@@ -197,7 +197,9 @@ def spread(con: duckdb.DuckDBPyConnection, column: str) -> Spread | None:
     low, middle, high = con.execute(  # pyright: ignore[reportAny]
         f"SELECT min({column}), quantile_disc({column}, 0.5), max({column}) FROM chosen"
     ).fetchall()[0]
-    return None if low is None else Spread(low, middle, high)  # pyright: ignore[reportAny]
+    return (
+        None if low is None else Spread(low, middle, high)
+    )  # pyright: ignore[reportAny]
 
 
 def count_leakage(con: duckdb.DuckDBPyConnection, splits: list[str]) -> dict[str, int]:

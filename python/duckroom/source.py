@@ -12,6 +12,8 @@ import duckdb
 # "train-00000-of-00003.parquet" and "train.parquet" both belong to the split "train".
 SHARD_SUFFIX = re.compile(r"-\d+-of-\d+$")
 LABEL_NAMES = ("label", "labels")
+# Key in the metadata of an index written by duckroom.index(); such a file is not a dataset.
+INDEX_KEY = "duckroom_index"
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,15 @@ def read_classes(
     return [str(name) for name in names]  # pyright: ignore[reportAny]
 
 
+def is_index(con: duckdb.DuckDBPyConnection, file: str) -> bool:
+    """Return True if file is an index written by duckroom.index(), not a dataset."""
+    rows = con.execute(
+        "SELECT count(*) FROM parquet_kv_metadata(?) WHERE decode(key) = ?",
+        [file, INDEX_KEY],
+    ).fetchall()
+    return int(rows[0][0]) > 0  # pyright: ignore[reportAny]
+
+
 def open_source(
     con: duckdb.DuckDBPyConnection,
     path: str | os.PathLike[str],
@@ -115,7 +126,13 @@ def open_source(
     classes: Sequence[str] | None = None,
 ) -> Source:
     """Find the files and columns of a dataset; image, label and classes override the guess."""
-    files = find_files(path)
+    files = {
+        file: split
+        for file, split in find_files(path).items()
+        if not is_index(con, file)
+    }
+    if not files:
+        raise FileNotFoundError(f"Only index files at {path!r}; no data file")
     described = con.execute(
         "DESCRIBE SELECT * FROM read_parquet(?)", [list(files)]
     ).fetchall()
