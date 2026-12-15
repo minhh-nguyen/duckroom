@@ -86,23 +86,72 @@ Rules:
 - Values go to DuckDB as query parameters, never pasted into the SQL text. `where()` is SQL by design,
   so it must not receive text from strangers.
 
-A selection has `len()` and `[i]`, so the PyTorch part is short:
+### The same job, without and with duckroom
+
+The job: train on the Pet images that are at least 256 px wide and high.
+
+**Original** (Hugging Face `datasets`, no duckroom):
 
 ```python
+from datasets import load_dataset
+from torch.utils.data import Dataset
+
+ds = load_dataset("parquet", data_files="pet/data/train-*.parquet", split="train")
+# The size is only known after decoding, so this decodes every image once.
+ds = ds.filter(lambda row: row["image"].width >= 256 and row["image"].height >= 256)
+
+
 class Photos(Dataset):
-    def __init__(self, images, transform):
-        self.images, self.labels, self.transform = images, images.labels, transform
+    def __init__(self, ds, transform):
+        self.ds, self.transform = ds, transform
 
     def __len__(self):
-        return len(self.images)
+        return len(self.ds)
 
     def __getitem__(self, i):
-        image = Image.open(io.BytesIO(self.images[i])).convert("RGB")
-        return self.transform(image), self.labels[i]
+        row = self.ds[i]  # decoded by `datasets` into a PIL image
+        return self.transform(row["image"].convert("RGB")), row["label"]
 ```
 
-duckroom returns bytes; decoding stays with the user. The index is a normal parquet file, so SQL on it
-works in plain DuckDB, without the extension.
+**Target** (duckroom; the lines marked `# duckroom` are where it is used):
+
+```python
+import io
+
+import duckroom
+from PIL import Image
+from torch.utils.data import Dataset
+
+duckroom.index("pet/data", out="pet.index.parquet")                  # duckroom, once
+images = duckroom.open("pet.index.parquet")                          # duckroom
+train = images.filter(split="train", min_width=256, min_height=256)  # duckroom, no decoding
+
+
+class Photos(Dataset):
+    def __init__(self, images, transform):
+        self.images, self.labels, self.transform = images, images.labels, transform  # duckroom
+
+    def __len__(self):
+        return len(self.images)  # duckroom
+
+    def __getitem__(self, i):
+        image = Image.open(io.BytesIO(self.images[i])).convert("RGB")  # duckroom gives the bytes
+        return self.transform(image), self.labels[i]  # duckroom: labels
+```
+
+Use it as `Photos(train, transform)`.
+
+| Step           | Original                                       | With duckroom                                             |
+| -------------- | ---------------------------------------------- | --------------------------------------------------------- |
+| Filter by size | Decode every image to read its size            | Read two columns of the index; no image is decoded        |
+| Extra disk     | `load_dataset` writes its own Arrow cache      | One small index file                                      |
+| Read image `i` | Done by `datasets`, already decoded            | `train[i]` returns the bytes; decoding stays with you     |
+| Labels         | `row["label"]`                                 | `train.labels`                                            |
+| Several runs   | The filter runs again unless `datasets` caches | `index()` once; `open()` and `filter()` are quick         |
+
+The claims in the rows "Filter by size", "Extra disk" and "Several runs" are not measured yet; step 0
+measures them. `train.labels` and `train[i]` do not exist in the code yet. The index is a normal parquet
+file, so SQL on it works in plain DuckDB, without the extension.
 
 ## The index file
 
