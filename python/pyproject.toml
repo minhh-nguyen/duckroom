@@ -9,7 +9,7 @@ description = "Audit and select image training data with SQL, before you decode 
 requires-python = ">=3.12"
 # A DuckDB extension loads only into the exact version it was built for: keep this pin in sync with
 # the duckdb submodule.
-dependencies = ["duckdb==2.0.1", "pyarrow>=16"]
+dependencies = ["duckdb==2.0.1", "pyarrow>=16", "pillow>=11.3"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["duckroom"]
