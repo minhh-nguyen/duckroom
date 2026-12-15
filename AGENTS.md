@@ -50,6 +50,7 @@ README.md lists the columns, the source files and the limitations.
   behavior, and add a `query` block with expected output for each SQL feature. New test images go in
   `test/data/metadata/` with their source and license in its `SOURCES.md`; scripts that generate
   them stay out of the repository.
+- **Python**: Python convention follows `basedpyright` with strict rule. So that all variables and functions have type annotation. Type `Any` is not allowed
 
 ## Updating DuckDB
 
