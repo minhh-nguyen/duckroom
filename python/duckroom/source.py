@@ -35,6 +35,11 @@ def quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def split_name(file: str) -> str:
+    """Return the split a parquet file belongs to, read from its name."""
+    return SHARD_SUFFIX.sub("", os.path.splitext(os.path.basename(file))[0])
+
+
 def find_files(path: str | os.PathLike[str]) -> dict[str, str]:
     """Return the parquet files of a folder, a glob or a single file, with their split."""
     pattern: str = os.path.expanduser(os.fspath(path))
@@ -48,12 +53,7 @@ def find_files(path: str | os.PathLike[str]) -> dict[str, str]:
         raise FileNotFoundError(
             f"No parquet file found at {pattern!r} (local files only)"
         )
-    return {
-        os.path.abspath(file): SHARD_SUFFIX.sub(
-            "", os.path.splitext(os.path.basename(file))[0]
-        )
-        for file in sorted(files)
-    }
+    return {os.path.abspath(file): split_name(file) for file in sorted(files)}
 
 
 def find_image(columns: dict[str, str], image: str | None) -> str:
@@ -119,7 +119,7 @@ def open_source(
     described = con.execute(
         "DESCRIBE SELECT * FROM read_parquet(?)", [list(files)]
     ).fetchall()
-    columns = {str(row[0]): str(row[1]) for row in described}
+    columns = {str(row[0]): str(row[1]) for row in described}  # pyright: ignore[reportAny]
     label = find_label(columns, label)
     names = list(classes) if classes is not None else None
     if names is None and label is not None:

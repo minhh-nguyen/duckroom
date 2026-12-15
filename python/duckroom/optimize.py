@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import glob
 import json
 import os
 from collections.abc import Sequence
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 import duckdb
 
 from duckroom.connection import connect
-from duckroom.source import Source, open_source
+from duckroom.source import Source, open_source, split_name
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -27,6 +28,11 @@ METADATA_COLUMNS = (
     "device",
     "source_type",
 )
+
+# Names used inside the query only; the prefix keeps them apart from the input's columns.
+ROW = "__duckroom_row"
+META = "__duckroom_meta"
+BATCH = "__duckroom_batch"
 
 # Arrow type -> the dtype string the datasets library writes in its metadata.
 DATASET_DTYPE = {
@@ -63,7 +69,8 @@ def optimize(
     """Rewrite a local parquet dataset so a query can fetch one image, not a row group.
 
     path is a folder of parquet files, a glob or one file. out is a folder that receives
-    new files; the input is only read. split names the one split to write, and is
+    new files named like train-00000-of-00003.parquet; the input is only read, and a
+    folder that already has files of the same split is an error. split names the one split to write, and is
     required when path holds several of them. image, label and classes name the columns,
     when the ones found automatically are wrong.
 
@@ -75,7 +82,9 @@ def optimize(
     con = connect()
     try:
         source = open_source(con, path, image, label, classes)
-        clash = [name for name in METADATA_COLUMNS if name in source.columns]
+        # DuckDB compares column names without case: "ID" and "id" are the same column.
+        reserved = {*METADATA_COLUMNS, ROW, META}
+        clash = [name for name in source.columns if name.lower() in reserved]
         if clash:
             raise ValueError(
                 f"The input already has the columns {clash}; optimize() writes its own, "
@@ -115,39 +124,93 @@ def write(
         "classes": source.classes,
         "split": split,
     }
+    # A file without rows has no batch to write; counting it would leave a gap in the shards.
+    selected = [
+        file
+        for file, name in source.files.items()
+        if name == split and pq.read_metadata(file).num_rows > 0
+    ]
     os.makedirs(out, exist_ok=True)
-    base = 0
-    written: list[str] = []
-    selected = [file for file, name in source.files.items() if name == split]
-    for index, file in enumerate(selected):
-        reader = pq.ParquetFile(file)
-        out_file = os.path.join(out, f"part-{index:05d}.parquet")
-        schema: pa.Schema | None = None
-        writer: pq.ParquetWriter | None = None
-        for batch in reader.iter_batches(batch_size=row_group_size):
-            # __row: DuckDB does not promise the order of an Arrow scan. Without it the
+    refuse_existing(out, split)
+    # The split stays readable from the name, so audit() and optimize() can open the output.
+    targets = [
+        os.path.join(out, f"{split}-{index:05d}-of-{len(selected):05d}.parquet")
+        for index in range(len(selected))
+    ]
+    # Every file gets its real name only once all are complete: an error leaves no partial output.
+    partial = [target + ".tmp" for target in targets]
+    try:
+        base = 0
+        for file, out_file in zip(selected, partial, strict=True):
+            base += write_file(
+                con, source, file, out_file, base, marker, row_group_size
+            )
+        for temporary, target in zip(partial, targets, strict=True):
+            os.replace(temporary, target)
+    finally:
+        for temporary in partial:
+            if os.path.exists(temporary):
+                os.remove(temporary)
+    return targets
+
+
+def refuse_existing(out: str, split: str) -> None:
+    """Raise if out already holds files of this split, which the new ones would mix with."""
+    # casefold: on macOS and Windows, "Train" and "train" are the same file name.
+    existing = [
+        file
+        for file in sorted(glob.glob(os.path.join(glob.escape(out), "*.parquet")))
+        if split_name(file).casefold() == split.casefold()
+    ]
+    if existing:
+        raise FileExistsError(
+            f"{out!r} already has files of the split {split!r}: {existing}; "
+            + "pass another out folder or remove them first"
+        )
+
+
+def write_file(
+    con: duckdb.DuckDBPyConnection,
+    source: Source,
+    file: str,
+    out_file: str,
+    base: int,
+    marker: dict[str, object],
+    row_group_size: int,
+) -> int:
+    """Write one input file to out_file, with ids from base on, and return its row count."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    rows = 0
+    schema: pa.Schema | None = None
+    writer: pq.ParquetWriter | None = None
+    try:
+        for batch in pq.ParquetFile(file).iter_batches(batch_size=row_group_size):
+            # ROW: DuckDB does not promise the order of an Arrow scan. Without it the
             # ids are right but attached to the wrong images, and nothing says so.
             row_numbers = pa.array(list(range(len(batch))), type=pa.int64())
-            batch = batch.append_column("__row", row_numbers)
-            _ = con.register("b", batch)
+            batch = batch.append_column(ROW, row_numbers)
+            _ = con.register(BATCH, batch)
             table = cast(
                 "pa.Table",
                 con.sql(
                     f"""
-                WITH m AS (SELECT *, image_metadata({source.image_sql}) AS meta FROM b)
-                SELECT CAST({base} + __row AS BIGINT) AS id, * EXCLUDE (__row, meta),
-                       CAST(meta.width AS INTEGER) AS width,
-                       CAST(meta.height AS INTEGER) AS height,
-                       CAST(meta.format AS VARCHAR) AS format,
-                       CAST(meta.device AS VARCHAR) AS device,
-                       CAST(meta.source_type AS VARCHAR) AS source_type,
+                SELECT CAST({base + rows} + {ROW} AS BIGINT) AS id,
+                       * EXCLUDE ({ROW}, {META}),
+                       CAST({META}.width AS INTEGER) AS width,
+                       CAST({META}.height AS INTEGER) AS height,
+                       CAST({META}.format AS VARCHAR) AS format,
+                       CAST({META}.device AS VARCHAR) AS device,
+                       CAST({META}.source_type AS VARCHAR) AS source_type,
                        CAST(octet_length({source.image_sql}) AS BIGINT) AS size,
                        CAST(md5({source.image_sql}) AS VARCHAR) AS md5
-                FROM m ORDER BY __row
+                FROM (SELECT *, image_metadata({source.image_sql}) AS {META} FROM {BATCH})
+                ORDER BY {ROW}
                 """
                 ).to_arrow_table(),
             )
-            _ = con.unregister("b")
+            _ = con.unregister(BATCH)
 
             if schema is None:
                 schema = table.schema.with_metadata(metadata(table, file, marker))
@@ -165,11 +228,11 @@ def write(
                 table.replace_schema_metadata(schema.metadata),
                 row_group_size=row_group_size,
             )
-            base += table.num_rows
+            rows += table.num_rows
+    finally:
         if writer is not None:
             writer.close()
-            written.append(out_file)
-    return written
+    return rows
 
 
 def metadata(

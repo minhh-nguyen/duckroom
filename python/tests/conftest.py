@@ -20,6 +20,7 @@ def write(file: Path, rows: Sequence[Row], metadata: str = "") -> None:
     _ = con.execute(
         "CREATE TABLE t (image STRUCT(bytes BLOB, path VARCHAR), label BIGINT)"
     )
-    _ = con.executemany("INSERT INTO t VALUES ({bytes: ?, path: NULL}, ?)", rows)
+    if rows:
+        _ = con.executemany("INSERT INTO t VALUES ({bytes: ?, path: NULL}, ?)", rows)
     _ = con.execute(f"COPY t TO '{file}' (FORMAT parquet{metadata})")
     con.close()

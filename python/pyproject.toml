@@ -6,10 +6,10 @@ build-backend = "hatchling.build"
 name = "duckroom"
 version = "0.1.1"
 description = "Audit and select image training data with SQL, before you decode a single pixel"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 # A DuckDB extension loads only into the exact version it was built for: keep this pin in sync with
 # the duckdb submodule.
-dependencies = ["duckdb==2.0.1"]
+dependencies = ["duckdb==2.0.1", "pyarrow>=16"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["duckroom"]
@@ -17,6 +17,5 @@ packages = ["duckroom"]
 [dependency-groups]
 dev = [
     "pytest",
-    "pyarrow",
     "pyarrow-stubs>=20.0.0.20261214",
 ]

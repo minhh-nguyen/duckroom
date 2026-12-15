@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from itertools import combinations
 from typing import override
 
-import duckdb  # pyright: ignore[reportMissingImports]
+import duckdb
 
 from duckroom.connection import connect
 from duckroom.source import Source, open_source, quote
@@ -156,16 +156,16 @@ def build_report(
         size=spread(con, "size"),
         width=spread(con, "width"),
         height=spread(con, "height"),
-        dimensions=row[1],
-        missing_image=row[2],
-        format_null=row[3],
-        width_null=row[4],
-        duplicates=row[5],
+        dimensions=row[1],  # pyright: ignore[reportAny]
+        missing_image=row[2],  # pyright: ignore[reportAny]
+        format_null=row[3],  # pyright: ignore[reportAny]
+        width_null=row[4],  # pyright: ignore[reportAny]
+        duplicates=row[5],  # pyright: ignore[reportAny]
         leakage=count_leakage(con, source.splits),
-        with_camera=row[6],
-        cameras=row[7],
-        declared_ai_created=row[8],
-        declared_ai_edited=row[9],
+        with_camera=row[6],  # pyright: ignore[reportAny]
+        cameras=row[7],  # pyright: ignore[reportAny]
+        declared_ai_created=row[8],  # pyright: ignore[reportAny]
+        declared_ai_edited=row[9],  # pyright: ignore[reportAny]
     )
 
 
@@ -193,10 +193,10 @@ def name_classes(counts: dict[str, int], names: list[str] | None) -> dict[str, i
 
 def spread(con: duckdb.DuckDBPyConnection, column: str) -> Spread | None:
     """Return the spread of a numeric column, or None when every value is NULL."""
-    low, middle, high = con.execute(
+    low, middle, high = con.execute(  # pyright: ignore[reportAny]
         f"SELECT min({column}), quantile_disc({column}, 0.5), max({column}) FROM chosen"
     ).fetchall()[0]
-    return None if low is None else Spread(low, middle, high)
+    return None if low is None else Spread(low, middle, high)  # pyright: ignore[reportAny]
 
 
 def count_leakage(con: duckdb.DuckDBPyConnection, splits: list[str]) -> dict[str, int]:
