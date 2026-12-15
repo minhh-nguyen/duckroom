@@ -15,6 +15,7 @@ From the python folder, with DUCKROOM_EXTENSION set as for the tests:
 import argparse
 import csv
 import gc
+import glob
 import io
 import os
 import platform
@@ -51,9 +52,18 @@ SEED = 0
 # Set from the command line: datasets do not name their columns the same everywhere.
 image_column = "image.bytes"
 label_column = "labels"
-min_width = 200
 # 0 means optimize() chooses, from the size of a row: this is what users get.
 row_group_size = 0
+
+# Rows of each file of the original layout, in file order. A row's id in that layout is its
+# row number counted over all files, the same number optimize() gives it.
+original_rows: dict[str, int] = {}
+
+# Filled from the data in main(), so that every dataset gets the same kind of workload.
+size_threshold = 0  # median image size in bytes: "size >= it" keeps half of the images
+width_threshold: int | None = None  # median width; None if every image has one width
+class_value: object = 0  # the most common label, for the class-subset workload
+sample_ids: list[int] = []  # the images "fetch 100 ids" asks for
 
 Row = tuple[int, bytes, int]
 Raw = list[tuple[str, int, str, str, str, int, float]]
@@ -100,35 +110,185 @@ class Counter(BaseHTTPRequestHandler):
         pass
 
 
+def extension_version() -> str:
+    """Version of the duckroom extension that connect() loads."""
+    rows = (
+        connect()
+        .execute(
+            "SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'duckroom'"
+        )
+        .fetchall()
+    )
+    return str(rows[0][0]) if rows else "unknown"
+
+
 def open_connection(threads: int) -> duckdb.DuckDBPyConnection:
     con = connect()
     _ = con.execute(f"SET threads = {threads}")
     return con
 
 
+def table(files: list[str], extra: str = "") -> str:
+    """The FROM item that reads all these files as one table."""
+    return f"read_parquet({files!r}{extra})"
+
+
+def file_starts(files: list[str]) -> dict[str, int]:
+    """The id of the first row of each file of the original layout."""
+    counts = list(original_rows.values())
+    return {file: sum(counts[:n]) for n, file in enumerate(files)}
+
+
 def fetch(
-    con: duckdb.DuckDBPyConnection, layout: str, file: str, ids: list[int]
+    con: duckdb.DuckDBPyConnection, layout: str, files: list[str], ids: list[int]
 ) -> list[Row]:
     """Read the images with these row numbers, the way each layout allows it."""
-    wanted = ", ".join(map(str, ids))
+    if layout != "original":
+        wanted = ", ".join(map(str, ids))
+        return con.execute(
+            f"SELECT id, {image_column}, {label_column} FROM {table(files)} WHERE id IN ({wanted})"
+        ).fetchall()
+    # The original has no id: a row is its file and its row number inside that file.
+    # Asking per file lets DuckDB skip the other files.
+    starts = file_starts(files)
+    stops = [
+        start + count for start, count in zip(starts.values(), original_rows.values())
+    ]
+    parts: list[str] = []
+    for (file, start), stop in zip(starts.items(), stops, strict=True):
+        inside = [i - start for i in ids if start <= i < stop]
+        if inside:
+            parts.append(
+                f"(filename = '{file}' AND file_row_number IN ({', '.join(map(str, inside))}))"
+            )
+    rows = con.execute(
+        f"SELECT file_row_number, filename, {image_column}, {label_column} "
+        + f"FROM {table(files, ', file_row_number = true, filename = true')} "
+        + f"WHERE {' OR '.join(parts)}"
+    ).fetchall()
+    return [(row[0] + starts[row[1]], row[2], row[3]) for row in rows]
+
+
+def size_condition(layout: str) -> str:
+    column = f"octet_length({image_column})" if layout == "original" else "size"
+    return f"{column} >= {size_threshold}"
+
+
+def width_condition(layout: str) -> str:
+    column = (
+        f"image_metadata({image_column}).width" if layout == "original" else "width"
+    )
+    return f"{column} >= {width_threshold}"
+
+
+def label_condition() -> str:
+    return f"{label_column} = {class_value!r}"
+
+
+def filter_sql(layout: str, files: list[str], condition: str) -> str:
+    return f"SELECT count(*) FROM {table(files)} WHERE {condition}"
+
+
+def label_sql(files: list[str]) -> str:
+    return f"SELECT {label_column}, count(*) FROM {table(files)} GROUP BY {label_column} ORDER BY {label_column}"
+
+
+def duplicates_sql(layout: str, files: list[str]) -> str:
+    """How many images appear more than once: the original has to hash every image."""
+    digest = f"md5({image_column})" if layout == "original" else "md5"
+    return (
+        f"SELECT count(*) FROM (SELECT {digest} AS h FROM {table(files)} "
+        + "GROUP BY h HAVING count(*) > 1)"
+    )
+
+
+def stats_sql(layout: str, files: list[str]) -> str:
+    """Images per format and size: the original has to read every header."""
     if layout == "original":
-        sql = (
-            f"SELECT file_row_number, {image_column}, {label_column} "
-            + f"FROM read_parquet('{file}', file_row_number = true) "
-            + f"WHERE file_row_number IN ({wanted})"
+        return (
+            "SELECT meta.format, meta.width, meta.height, count(*) FROM "
+            + f"(SELECT image_metadata({image_column}) AS meta FROM {table(files)}) "
+            + "GROUP BY ALL ORDER BY ALL"
         )
-    else:
-        sql = f"SELECT id, {image_column}, {label_column} FROM '{file}' WHERE id IN ({wanted})"
-    return con.execute(sql).fetchall()
+    return f"SELECT format, width, height, count(*) FROM {table(files)} GROUP BY ALL ORDER BY ALL"
 
 
-def filter_sql(layout: str, file: str) -> str:
-    width = f"image_metadata({image_column}).width" if layout == "original" else "width"
-    return f"SELECT count(*) FROM '{file}' WHERE {width} >= {min_width}"
+def pick_class_subset(ids: list[int]) -> list[int]:
+    return random.Random(SEED + 2).sample(ids, min(32, len(ids)))
 
 
-def label_sql(file: str) -> str:
-    return f"SELECT {label_column}, count(*) FROM '{file}' GROUP BY {label_column} ORDER BY {label_column}"
+def choose_workloads(sources: list[str], rows: int) -> None:
+    """Set the thresholds from the data, so every dataset gets the same kind of workload."""
+    global size_threshold, width_threshold, class_value, sample_ids
+    con = open_connection(os.cpu_count() or 1)
+    original = table(sources)
+    width = f"image_metadata({image_column}).width"
+    size, median_width, distinct_widths = con.execute(
+        f"SELECT quantile_disc(octet_length({image_column}), 0.5), "
+        + f"quantile_disc({width}, 0.5), count(DISTINCT {width}) FROM {original}"
+    ).fetchall()[0]
+    size_threshold = int(size)
+    width_threshold = int(median_width) if distinct_widths > 1 else None
+    class_value = con.execute(
+        f"SELECT {label_column} FROM {original} GROUP BY {label_column} "
+        + f"ORDER BY count(*) DESC, {label_column} LIMIT 1"
+    ).fetchall()[0][0]
+    sample_ids = sorted(random.Random(SEED + 4).sample(range(rows), min(100, rows)))
+    con.close()
+
+
+def check_same_results(files: dict[str, list[str]]) -> Raw:
+    """Stop if the layouts answer a workload differently; keep how many rows each matches."""
+    answers: dict[str, dict[str, object]] = defaultdict(dict)
+    for layout in LAYOUTS:
+        con = open_connection(os.cpu_count() or 1)
+        paths = files[layout]
+        answers["filter_by_size"][layout] = con.execute(
+            filter_sql(layout, paths, size_condition(layout))
+        ).fetchall()
+        if width_threshold is not None:
+            answers["filter_by_width"][layout] = con.execute(
+                filter_sql(layout, paths, width_condition(layout))
+            ).fetchall()
+        answers["class_subset_32"][layout] = [
+            [i] for i in ids_where(con, layout, paths, label_condition())
+        ]
+        answers["find_duplicates"][layout] = con.execute(
+            duplicates_sql(layout, paths)
+        ).fetchall()
+        answers["dataset_stats"][layout] = con.execute(
+            stats_sql(layout, paths)
+        ).fetchall()
+        answers["fetch_100_ids"][layout] = sorted(fetch(con, layout, paths, sample_ids))
+        con.close()
+    raw: Raw = []
+    for name, by_layout in answers.items():
+        first = by_layout[LAYOUTS[0]]
+        assert all(v == first for v in by_layout.values()), f"{name}: layouts differ"
+        # How many rows (or groups) the workload returns, the same for every layout.
+        rows = cast("list[tuple[int, ...]]", first)
+        counts = name.startswith("filter") or name == "find_duplicates"
+        matched = rows[0][0] if counts else len(rows)
+        for layout in LAYOUTS:
+            raw.append((name, 0, layout, "result", "rows", 0, float(matched)))
+    return raw
+
+
+def ids_where(
+    con: duckdb.DuckDBPyConnection, layout: str, files: list[str], condition: str
+) -> list[int]:
+    """The ids of the images that satisfy the condition, found without reading the images."""
+    if layout != "original":
+        rows = con.execute(
+            f"SELECT id FROM {table(files)} WHERE {condition} ORDER BY id"
+        ).fetchall()
+        return [row[0] for row in rows]
+    starts = file_starts(files)
+    rows = con.execute(
+        "SELECT file_row_number, filename "
+        + f"FROM {table(files, ', file_row_number = true, filename = true')} WHERE {condition}"
+    ).fetchall()
+    return sorted(row[0] + starts[row[1]] for row in rows)
 
 
 def decode(blob: bytes) -> np.ndarray:
@@ -143,87 +303,132 @@ def timed(action: Callable[[], object]) -> float:
     return (time.perf_counter() - start) * 1000
 
 
-def measure_time(
-    files: dict[str, str], batches: list[list[int]], thread_counts: list[int], reps: int
-) -> Raw:
-    raw: Raw = []
-    order = random.Random(SEED + 1)
-    flat = [i for batch in batches for i in batch]
+WORKLOADS: tuple[str, ...] = (
+    "filter_by_size",
+    "filter_by_width",
+    "class_subset_32",
+    "fetch_100_ids",
+    "find_duplicates",
+    "dataset_stats",
+    "fetch_1_image",
+    "count_by_label",
+    "sequential_read_all_images",
+    "random_epoch_read",
+    "filter_then_epoch",
+    "random_epoch_read_decode_resize",
+)
 
-    def epoch(con: duckdb.DuckDBPyConnection, layout: str, decoding: bool) -> None:
+
+def actions(
+    con: duckdb.DuckDBPyConnection,
+    layout: str,
+    files: list[str],
+    batches: list[list[int]],
+    flat: list[int],
+) -> dict[str, tuple[int, Callable[[], object]]]:
+    """Each workload as (how many operations it times, what to run)."""
+
+    def epoch(decoding: bool) -> None:
         for batch in batches:
-            rows = fetch(con, layout, files[layout], batch)
+            rows = fetch(con, layout, files, batch)
             assert len(rows) == len(batch)
             if decoding:
                 for _, blob, _ in rows:
                     _ = decode(blob)
 
+    def class_subset() -> None:
+        ids = ids_where(con, layout, files, label_condition())
+        _ = fetch(con, layout, files, pick_class_subset(ids))
+
+    def filter_then_epoch() -> None:
+        ids = ids_where(con, layout, files, size_condition(layout))
+        random.Random(SEED + 3).shuffle(ids)
+        for i in range(0, len(ids), BATCH):
+            _ = fetch(con, layout, files, ids[i : i + BATCH])
+
+    found: dict[str, tuple[int, Callable[[], object]]] = {
+        "filter_by_size": (
+            1,
+            lambda: con.execute(
+                filter_sql(layout, files, size_condition(layout))
+            ).fetchall(),
+        ),
+        "class_subset_32": (1, class_subset),
+        "fetch_100_ids": (1, lambda: fetch(con, layout, files, sample_ids)),
+        "find_duplicates": (
+            1,
+            lambda: con.execute(duplicates_sql(layout, files)).fetchall(),
+        ),
+        "dataset_stats": (1, lambda: con.execute(stats_sql(layout, files)).fetchall()),
+        "fetch_1_image": (
+            50,
+            lambda: [fetch(con, layout, files, [i]) for i in flat[:50]],
+        ),
+        "count_by_label": (1, lambda: con.execute(label_sql(files)).fetchall()),
+        "sequential_read_all_images": (
+            1,
+            lambda: con.execute(
+                f"SELECT {image_column}, {label_column} FROM {table(files)}"
+            ).fetchall(),
+        ),
+        "random_epoch_read": (1, lambda: epoch(False)),
+        "filter_then_epoch": (1, filter_then_epoch),
+        "random_epoch_read_decode_resize": (1, lambda: epoch(True)),
+    }
+    if width_threshold is not None:
+        found["filter_by_width"] = (
+            1,
+            lambda: con.execute(
+                filter_sql(layout, files, width_condition(layout))
+            ).fetchall(),
+        )
+    return found
+
+
+def measure_time(
+    files: dict[str, list[str]],
+    batches: list[list[int]],
+    thread_counts: list[int],
+    reps: int,
+) -> Raw:
+    raw: Raw = []
+    order = random.Random(SEED + 1)
+    flat = [i for batch in batches for i in batch]
+    names = [name for name in WORKLOADS if name != "filter_by_width" or width_threshold]
+
     for threads in thread_counts:
         for rep in range(-1, reps):  # rep -1 only fills the OS page cache
-            cells = [(layout, n) for layout in LAYOUTS for n in range(6)]
+            cells = [(layout, name) for layout in LAYOUTS for name in names]
             order.shuffle(cells)
-            for layout, number in cells:
-                file = files[layout]
+            for layout, name in cells:
                 # A new connection: nothing DuckDB cached for another cell helps this one.
                 con = open_connection(threads)
-                name, unit, scale, action = (
-                    (
-                        "filter_by_width",
-                        "ms",
-                        1,
-                        lambda: con.execute(filter_sql(layout, file)).fetchall(),
-                    ),
-                    (
-                        "count_by_label",
-                        "ms",
-                        1,
-                        lambda: con.execute(label_sql(file)).fetchall(),
-                    ),
-                    (
-                        "fetch_1_image",
-                        "ms",
-                        50,
-                        lambda: [fetch(con, layout, file, [i]) for i in flat[:50]],
-                    ),
-                    (
-                        "sequential_read_all_images",
-                        "ms",
-                        1,
-                        lambda: con.execute(
-                            f"SELECT {image_column}, {label_column} FROM '{file}'"
-                        ).fetchall(),
-                    ),
-                    (
-                        "random_epoch_read",
-                        "ms",
-                        1,
-                        lambda: epoch(con, layout, False),
-                    ),
-                    (
-                        "random_epoch_read_decode_resize",
-                        "ms",
-                        1,
-                        lambda: epoch(con, layout, True),
-                    ),
-                )[number]
+                scale, action = actions(con, layout, files[layout], batches, flat)[name]
                 value = timed(action) / scale
                 con.close()
                 if rep >= 0:
-                    raw.append((name, threads, layout, "time", unit, rep, value))
+                    raw.append((name, threads, layout, "time", "ms", rep, value))
             print(f"threads={threads} repeat {rep + 1}/{reps}", flush=True)
     return raw
 
 
-def measure_http(files: dict[str, str], batches: list[list[int]], threads: int) -> Raw:
+def measure_http(
+    files: dict[str, list[str]], batches: list[list[int]], threads: int
+) -> Raw:
     Counter.files = {
-        f"{name}.parquet": Path(file).read_bytes() for name, file in files.items()
+        f"{name}-{n}.parquet": Path(file).read_bytes()
+        for name, paths in files.items()
+        for n, file in enumerate(paths)
     }
     server = ThreadingHTTPServer(("127.0.0.1", 0), Counter)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     raw: Raw = []
     flat = [i for batch in batches for i in batch]
     for layout in LAYOUTS:
-        url = f"http://127.0.0.1:{server.server_port}/{layout}.parquet"
+        url = [
+            f"http://127.0.0.1:{server.server_port}/{layout}-{n}.parquet"
+            for n in range(len(files[layout]))
+        ]
         con: duckdb.DuckDBPyConnection
 
         def all_batches() -> None:
@@ -232,9 +437,32 @@ def measure_http(files: dict[str, str], batches: list[list[int]], threads: int) 
 
         tasks: list[tuple[str, int, Callable[[], object]]] = [
             (
-                "filter_by_width",
+                "filter_by_size",
                 0,
-                lambda: con.execute(filter_sql(layout, url)).fetchall(),
+                lambda: con.execute(
+                    filter_sql(layout, url, size_condition(layout))
+                ).fetchall(),
+            ),
+            (
+                "class_subset_32",
+                0,
+                lambda: fetch(
+                    con,
+                    layout,
+                    url,
+                    pick_class_subset(ids_where(con, layout, url, label_condition())),
+                ),
+            ),
+            ("fetch_100_ids", 0, lambda: fetch(con, layout, url, sample_ids)),
+            (
+                "find_duplicates",
+                0,
+                lambda: con.execute(duplicates_sql(layout, url)).fetchall(),
+            ),
+            (
+                "dataset_stats",
+                0,
+                lambda: con.execute(stats_sql(layout, url)).fetchall(),
             ),
             ("count_by_label", 0, lambda: con.execute(label_sql(url)).fetchall()),
             *(
@@ -267,12 +495,16 @@ def footer(file: str | Path) -> pq.FileMetaData:
     return pq.read_metadata(file)  # pyright: ignore[reportUnknownMemberType]
 
 
-def check_same_rows(files: dict[str, str]) -> None:
+def count_rows(files: list[str]) -> int:
+    return sum(footer(file).num_rows for file in files)
+
+
+def check_same_rows(files: dict[str, list[str]]) -> None:
     """Stop if a layout returns other images or labels: its numbers would mean nothing."""
     found: list[list[Row]] = []
     for layout in LAYOUTS:
         con = open_connection(1)
-        rows = footer(files[layout]).num_rows
+        rows = count_rows(files[layout])
         found.append(sorted(fetch(con, layout, files[layout], list(range(rows)))))
         con.close()
     assert found[0] == found[1] == found[2], "the layouts hold different rows"
@@ -318,9 +550,12 @@ STATS: tuple[Callable[[list[float]], float], ...] = (statistics.median, min, max
 
 
 def main() -> None:
-    global image_column, label_column, min_width, row_group_size
+    global image_column, label_column, row_group_size
     parser = argparse.ArgumentParser(description=__doc__)
-    _ = parser.add_argument("file", type=Path, help="original parquet file")
+    _ = parser.add_argument(
+        "file",
+        help="original parquet file, or a quoted glob for a dataset in several shards",
+    )
     _ = parser.add_argument("--out", type=Path, required=True, help="folder for CSVs")
     _ = parser.add_argument("--reps", type=int, default=10)
     _ = parser.add_argument(
@@ -332,12 +567,6 @@ def main() -> None:
         "--label", default=label_column, help="label column (default: labels)"
     )
     _ = parser.add_argument(
-        "--filter-width",
-        type=int,
-        default=min_width,
-        help="minimum width for the filter workload (default: 200)",
-    )
-    _ = parser.add_argument(
         "--row-group-size",
         type=int,
         default=row_group_size,
@@ -346,10 +575,14 @@ def main() -> None:
     args = parser.parse_args()
     image_column = cast(str, args.image)
     label_column = cast(str, args.label)
-    min_width = cast(int, args.filter_width)
     # 0 means "let optimize() choose"; None is how that is spelled.
     rows_per_group = cast(int, args.row_group_size) or None
-    source = cast(Path, args.file).expanduser()
+    pattern = os.path.expanduser(cast(str, args.file))
+    sources = sorted(glob.glob(pattern))
+    assert sources, f"no file matches {pattern}"
+    original_rows.clear()
+    original_rows.update({file: footer(file).num_rows for file in sources})
+    choose_workloads(sources, sum(original_rows.values()))
     out = cast(Path, args.out)
     reps = cast(int, args.reps)
     cores = os.cpu_count() or 1
@@ -360,7 +593,7 @@ def main() -> None:
             target = Path(temporary) / f"run{rep}"
             elapsed = timed(
                 lambda target=target: optimize(
-                    source, out=target, row_group_size=rows_per_group
+                    pattern, out=target, row_group_size=rows_per_group
                 )
             )
             if rep >= 0:
@@ -368,41 +601,50 @@ def main() -> None:
                     ("run_optimize", cores, "optimized", "time", "ms", rep, elapsed)
                 )
             shutil.rmtree(target)
-        optimized = optimize(
-            source, out=Path(temporary) / "optimized", row_group_size=rows_per_group
-        ).files[0]
-        no_index = Path(temporary) / "no_index.parquet"
-        table = pq.read_table(optimized)  # pyright: ignore[reportUnknownMemberType]
-        group = footer(optimized).row_group(0).num_rows
-        # Same writer settings as optimize(), except for the index.
-        pq.write_table(  # pyright: ignore[reportUnknownMemberType]
-            table,
-            no_index,
-            compression="none",
-            use_dictionary=False,
-            row_group_size=group,
-            write_page_index=False,
-            # Without this, every image is stored three times (value, min, max), which
-            # inflates this layout only, and hides what the page index alone brings.
-            write_statistics=statistics_columns(table.schema),
-            data_page_size=1,
-            write_batch_size=1,
-        )
-        del table
-        files = dict(zip(LAYOUTS, map(str, (source, no_index, optimized)), strict=True))
+        optimized = [
+            str(file)
+            for file in optimize(
+                pattern,
+                out=Path(temporary) / "optimized",
+                row_group_size=rows_per_group,
+            ).files
+        ]
+        no_index: list[str] = []
+        for number, file in enumerate(optimized):
+            no_index.append(str(Path(temporary) / f"no_index-{number}.parquet"))
+            table_in_memory = pq.read_table(
+                file
+            )  # pyright: ignore[reportUnknownMemberType]
+            # Same writer settings as optimize(), except for the index.
+            pq.write_table(  # pyright: ignore[reportUnknownMemberType]
+                table_in_memory,
+                no_index[-1],
+                compression="none",
+                use_dictionary=False,
+                row_group_size=footer(file).row_group(0).num_rows,
+                write_page_index=False,
+                # Without this, every image is stored three times (value, min, max), which
+                # inflates this layout only, and hides what the page index alone brings.
+                write_statistics=statistics_columns(table_in_memory.schema),
+                data_page_size=1,
+                write_batch_size=1,
+            )
+            del table_in_memory
+        files = dict(zip(LAYOUTS, (sources, no_index, optimized), strict=True))
         check_same_rows(files)
+        raw += check_same_results(files)
 
-        for layout, file in files.items():
-            md = footer(file)
+        for layout, paths in files.items():
+            mds = [footer(file) for file in paths]
             for name, unit, value in (
-                ("file_size", "MB", os.path.getsize(file) / 1e6),
-                ("footer_size", "KB", md.serialized_size / 1e3),
-                ("row_groups", "count", md.num_row_groups),
-                ("columns", "count", md.num_columns),
+                ("file_size", "MB", sum(os.path.getsize(f) for f in paths) / 1e6),
+                ("footer_size", "KB", sum(md.serialized_size for md in mds) / 1e3),
+                ("row_groups", "count", sum(md.num_row_groups for md in mds)),
+                ("columns", "count", mds[0].num_columns),
             ):
                 raw.append((name, 0, layout, "layout", unit, 0, value))
 
-        rows = footer(source).num_rows
+        rows = count_rows(sources)
         ids = list(range(rows))
         random.Random(SEED).shuffle(ids)
         batches = [ids[i : i + BATCH] for i in range(0, rows, BATCH)]
@@ -414,7 +656,7 @@ def main() -> None:
         for rep in range(reps):
             con = open_connection(cores)
             kept: list[tuple[bytes, int]] = []
-            sql = f"SELECT {image_column}, {label_column} FROM '{source}'"
+            sql = f"SELECT {image_column}, {label_column} FROM {table(sources)}"
             elapsed = timed(lambda: kept.extend(con.execute(sql).fetchall()))
             raw.append(
                 ("load_all_to_ram_once", cores, "original", "time", "ms", rep, elapsed)
@@ -456,7 +698,7 @@ def main() -> None:
         ["setting", "value"],
         [
             ["date", time.strftime("%Y-%m-%d")],
-            ["file", source.name],
+            ["file", ", ".join(Path(file).name for file in sources)],
             ["rows", rows],
             ["cpu", cpu],
             ["cores", cores],
@@ -464,11 +706,18 @@ def main() -> None:
             ["os", platform.platform()],
             ["python", platform.python_version()],
             ["duckdb", duckdb.__version__],
+            ["duckroom_extension", os.environ.get("DUCKROOM_EXTENSION") or "installed"],
+            ["extension_version", extension_version()],
             ["pyarrow", pa.__version__],
             ["pillow", PIL.__version__],
             ["batch_size", BATCH],
             ["batches_per_epoch", len(batches)],
-            ["filter_width", min_width],
+            ["size_threshold_bytes", size_threshold],
+            [
+                "width_threshold",
+                width_threshold if width_threshold is not None else "none",
+            ],
+            ["class_subset_label", class_value],
             ["decode_size", f"{SIZE}x{SIZE}"],
             ["decode_processes", 1],
             ["row_group_size", rows_per_group or "auto"],

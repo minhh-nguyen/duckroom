@@ -61,6 +61,14 @@ class Results:
             }
         self.cores: str = self.environment["cores"]
 
+    def has(self, workload: str, metric: str) -> bool:
+        """True if this workload was measured: filter_by_width needs several widths."""
+        return any(
+            (row["workload"], row["metric"], row["threads"])
+            == (workload, metric, self.cores)
+            for row in self.rows
+        )
+
     def get(self, workload: str, metric: str, layout: str) -> Stat:
         """Return one cell, measured with all cores."""
         for row in self.rows:
@@ -102,16 +110,29 @@ def name_rows(ax: Axes, names: list[str]) -> None:
 
 def draw_speedup(ax: Axes, results: Results) -> None:
     tasks = [
-        ("filter_by_width", "Filter by width"),
-        ("random_epoch_read", "Random epoch,\nread only"),
-        ("fetch_1_image", "Fetch 1 image"),
-        ("sequential_read_all_images", "Read all in order"),
-        ("random_epoch_read_decode_resize", "Random epoch,\nread + decode + resize"),
-        ("count_by_label", "Count by label"),
+        (task, name)
+        for task, name in (
+            ("filter_by_size", "Filter: size ≥ median"),
+            ("filter_by_width", "Filter: width ≥ median"),
+            ("filter_then_epoch", "Filter, then read\nthe kept images"),
+            ("class_subset_32", "32 images of one class"),
+            ("fetch_100_ids", "Fetch 100 ids"),
+            ("fetch_1_image", "Fetch 1 image"),
+            ("find_duplicates", "Find duplicates (md5)"),
+            ("dataset_stats", "Format and size stats"),
+            ("random_epoch_read", "Random epoch,\nread only"),
+            ("sequential_read_all_images", "Read all in order"),
+            ("random_epoch_read_decode_resize", "Random epoch,\n+ decode + resize"),
+            ("count_by_label", "Count by label"),
+        )
+        if results.has(task, "time")
     ]
-    for row, (task, _) in enumerate(tasks):
-        before = results.get(task, "time", "original").median
-        ratio = before / results.get(task, "time", "optimized").median
+    ratios = [
+        results.get(task, "time", "original").median
+        / results.get(task, "time", "optimized").median
+        for task, _ in tasks
+    ]
+    for row, ratio in enumerate(ratios):
         ax.plot([1, ratio], [row, row], color=COLORS["optimized"], linewidth=2)
         ax.plot(ratio, row, "o", color=COLORS["optimized"], markersize=8)
         ax.annotate(
@@ -125,8 +146,9 @@ def draw_speedup(ax: Axes, results: Results) -> None:
         )
     ax.axvline(1, color=SOFT_INK, linewidth=1)
     ax.set_xscale("log")
-    ax.set_xlim(0.33, 45)
-    ax.set_xticks([1, 2, 5, 10, 20], ["1×", "2×", "5×", "10×", "20×"])
+    ax.set_xlim(min(0.33, min(ratios) / 1.5), max(ratios) * 3)
+    ticks = [t for t in (0.5, 1, 2, 5, 10, 20, 50, 100, 200) if t <= max(ratios) * 3]
+    ax.set_xticks(ticks, [f"{t:g}×" for t in ticks])
     ax.minorticks_off()
     name_rows(ax, [name for _, name in tasks])
     style(ax, "A. Speed-up of optimize()", "original time ÷ optimized time (log scale)")
@@ -200,16 +222,25 @@ def draw_read(ax: Axes, results: Results) -> None:
 
 def draw_http(ax: Axes, results: Results, metric: str, log: bool) -> None:
     tasks = [
-        ("filter_by_width", "Filter by width"),
-        ("fetch_1_image", "Fetch 1 image"),
-        ("fetch_batch_of_32", "Fetch batch of 32"),
+        (task, name)
+        for task, name in (
+            ("filter_by_size", "Filter: size ≥ median"),
+            ("class_subset_32", "32 images of one class"),
+            ("fetch_100_ids", "Fetch 100 ids"),
+            ("fetch_1_image", "Fetch 1 image"),
+            ("fetch_batch_of_32", "Fetch batch of 32"),
+            ("find_duplicates", "Find duplicates (md5)"),
+            ("dataset_stats", "Format and size stats"),
+        )
+        if results.has(task, metric)
     ]
-    largest = 0.0
+    largest, smallest = 0.0, float("inf")
     for row, (task, _) in enumerate(tasks):
         for place, (layout, color) in enumerate(COLORS.items()):
             y = row + (place - 1) * 0.25
             value = results.get(task, metric, layout).median
             largest = max(largest, value)
+            smallest = min(smallest, value) if value > 0 else smallest
             if log:  # a bar needs a zero, and a log axis has none
                 ax.plot(value, y, "o", color=color, markersize=8)
             else:
@@ -225,7 +256,7 @@ def draw_http(ax: Axes, results: Results, metric: str, log: bool) -> None:
             )
     if log:
         ax.set_xscale("log")
-        ax.set_xlim(0.1, largest * 4)
+        ax.set_xlim(smallest / 2, largest * 4)
         ax.xaxis.set_major_formatter(FuncFormatter(plain))
         ax.minorticks_off()
         style(ax, "D. Data read over HTTP", "MB per query (log scale)")
