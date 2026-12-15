@@ -9,10 +9,24 @@ Run it from the `python/` folder, with one or more `owner/name`:
 
 ```sh
 sh scripts/pull_datasets.sh AI-Lab-Makerere/beans
-sh scripts/pull_datasets.sh AI-Lab-Makerere/beans microsoft/cats_vs_dogs
+sh scripts/pull_datasets.sh AI-Lab-Makerere/beans timm/oxford-iiit-pet
 ```
 
-Beans is about 180 MB, cats_vs_dogs about 720 MB.
+Beans is about 180 MB, Pet about 790 MB.
+
+### Gated datasets, and part of a dataset
+
+ImageNet-1k (`ILSVRC/imagenet-1k`) is gated: accept its license on the Hugging Face page, then pass
+a token. The script reads `HF_TOKEN` from the environment, or from `.env` (`./.env`, `python/.env`,
+or the repository root) when the variable is not set. It sends the token as `Authorization: Bearer`.
+Only some splits or shards:
+
+```sh
+HF_TOKEN=hf_... SPLITS=train SHARDS=2 sh scripts/pull_datasets.sh ILSVRC/imagenet-1k
+```
+
+`SPLITS` is a comma list (`train,validation`); `SHARDS` keeps that many shards per split. File names
+keep the total count, e.g. `train-00000-of-00004.parquet`, so splits are still read from the name.
 
 ### Where the files go
 
@@ -24,9 +38,9 @@ data/
 │   ├── test-00000-of-00001.parquet
 │   ├── train-00000-of-00001.parquet
 │   └── validation-00000-of-00001.parquet
-└── microsoft_cats_vs_dogs/
-    ├── train-00000-of-00002.parquet
-    └── train-00001-of-00002.parquet
+└── timm_oxford-iiit-pet/
+    ├── test-00000-of-00001.parquet
+    └── train-00000-of-00001.parquet
 ```
 
 The path is relative to the folder you run the script from. Set `DATA_ROOT` to use another one:

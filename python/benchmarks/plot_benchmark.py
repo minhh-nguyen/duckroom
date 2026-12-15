@@ -1,11 +1,8 @@
-"""Draw one report figure from the CSV files local_benchmark.py wrote.
-
-From the python folder, after `uv sync`:
+"""Draw report.png from comparison.csv and environment.csv in one results folder.
 
     .venv/bin/python benchmarks/plot_benchmark.py benchmarks/results/<dataset-name>-local
 
-Writes report.png into that folder. Every number comes from comparison.csv; the one thing computed
-here is the running total of the last panel, which its axis says.
+Every number comes from comparison.csv; the last panel computes a running total from the medians.
 """
 
 # matplotlib's own type annotations are incomplete, and most of its calls return what they drew.
@@ -31,15 +28,41 @@ COLORS = {
     "original": "#f47230",
     "optimized_no_page_index": "#00b894",
     "optimized": "#257de0",
+    "index": "#8e44ad",
 }
 NAMES = {
     "original": "original",
     "optimized_no_page_index": "optimized, no page index",
     "optimized": "optimized",
+    "index": "index",
 }
+TASK_NAMES = {
+    "filter_by_size": "Filter: size ≥ median",
+    "filter_by_width": "Filter: width ≥ median",
+    "filter_then_epoch": "Filter, then read\nthe kept images",
+    "class_subset_32": "32 images of one class",
+    "fetch_100_ids": "Fetch 100 ids",
+    "fetch_1_image": "Fetch 1 image",
+    "fetch_batch_of_32": "Fetch batch of 32",
+    "find_duplicates": "Find duplicates (md5)",
+    "dataset_stats": "Format and size stats",
+    "random_epoch_read": "Random epoch,\nread only",
+    "sequential_read_all_images": "Read all in order",
+    "random_epoch_read_decode_resize": "Random epoch,\n+ decode + resize",
+    "count_by_label": "Count by label",
+}
+SPEEDUP_TASKS = tuple(n for n in TASK_NAMES if n != "fetch_batch_of_32")
+HTTP_TASKS = (
+    "filter_by_size",
+    "class_subset_32",
+    "fetch_100_ids",
+    "fetch_1_image",
+    "fetch_batch_of_32",
+    "find_duplicates",
+    "dataset_stats",
+)
 INK, SOFT_INK, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
-# Space for labels next to the marks, as a factor of the largest value.
-ROOM = 1.22
+ROOM = 1.22  # space for labels next to marks, as a factor of the largest value
 
 
 @dataclass(frozen=True)
@@ -50,36 +73,37 @@ class Stat:
 
 
 class Results:
-    """The rows of comparison.csv, by workload, metric and thread count."""
+    """Rows of comparison.csv by workload, metric and thread count, plus environment.csv."""
 
     def __init__(self, folder: Path) -> None:
         with (folder / "comparison.csv").open(newline="") as file:
-            self.rows: list[dict[str, str]] = list(csv.DictReader(file))
+            reader = csv.DictReader(file)
+            columns = reader.fieldnames or []
+            self.cells: dict[tuple[str, str, str], dict[str, str]] = {
+                (row["workload"], row["metric"], row["threads"]): row for row in reader
+            }
         with (folder / "environment.csv").open(newline="") as file:
             self.environment: dict[str, str] = {
                 row["setting"]: row["value"] for row in csv.DictReader(file)
             }
         self.cores: str = self.environment["cores"]
+        self.layouts: list[str] = [
+            layout for layout in COLORS if f"{layout}_median" in columns
+        ]
 
     def has(self, workload: str, metric: str) -> bool:
-        """True if this workload was measured: filter_by_width needs several widths."""
-        return any(
-            (row["workload"], row["metric"], row["threads"])
-            == (workload, metric, self.cores)
-            for row in self.rows
-        )
+        return (workload, metric, self.cores) in self.cells
 
     def get(self, workload: str, metric: str, layout: str) -> Stat:
-        """Return one cell, measured with all cores."""
-        for row in self.rows:
-            if (row["workload"], row["metric"]) == (workload, metric) and row[
-                "threads"
-            ] == self.cores:
-                median, low, high = (
-                    float(row[f"{layout}_{name}"]) for name in ("median", "min", "max")
-                )
-                return Stat(median, low, high)
-        raise KeyError((workload, metric, layout))
+        row = self.cells.get((workload, metric, self.cores))
+        key = f"{layout}_median"
+        if row is None or not row.get(key):
+            raise KeyError((workload, metric, layout))
+        return Stat(
+            float(row[key]),
+            float(row.get(f"{layout}_min") or row[key]),
+            float(row.get(f"{layout}_max") or row[key]),
+        )
 
 
 def number(value: float) -> str:
@@ -92,9 +116,35 @@ def plain(value: float, _position: int | None = None) -> str:
     return f"{value:g}"
 
 
-def style(ax: Axes, title: str, label: str, grid: str = "x") -> None:
+def label(
+    ax: Axes,
+    text: str,
+    x: float,
+    y: float,
+    dx: float = 0,
+    dy: float = 0,
+    *,
+    ha: str = "left",
+    va: str = "center",
+    size: float = 10,
+    bold: bool = False,
+) -> None:
+    ax.annotate(
+        text,
+        (x, y),
+        xytext=(dx, dy),
+        textcoords="offset points",
+        ha=ha,
+        va=va,
+        color=INK,
+        fontsize=size,
+        fontweight="bold" if bold else "normal",
+    )
+
+
+def style(ax: Axes, title: str, text: str, grid: str = "x") -> None:
     ax.set_title(title, loc="left", fontsize=11, fontweight="bold", color=INK)
-    ax.set_xlabel(label, color=SOFT_INK)
+    ax.set_xlabel(text, color=SOFT_INK)
     ax.spines[["top", "right"]].set_visible(False)
     ax.spines[["left", "bottom"]].set_color(AXIS)
     ax.tick_params(colors=SOFT_INK, length=3)
@@ -108,41 +158,36 @@ def name_rows(ax: Axes, names: list[str]) -> None:
     ax.set_ylim(len(names) - 0.5, -0.5)  # first row on top
 
 
+def measured(
+    results: Results, metric: str, names: tuple[str, ...]
+) -> list[tuple[str, str]]:
+    return [(name, TASK_NAMES[name]) for name in names if results.has(name, metric)]
+
+
 def draw_speedup(ax: Axes, results: Results) -> None:
-    tasks = [
-        (task, name)
-        for task, name in (
-            ("filter_by_size", "Filter: size ≥ median"),
-            ("filter_by_width", "Filter: width ≥ median"),
-            ("filter_then_epoch", "Filter, then read\nthe kept images"),
-            ("class_subset_32", "32 images of one class"),
-            ("fetch_100_ids", "Fetch 100 ids"),
-            ("fetch_1_image", "Fetch 1 image"),
-            ("find_duplicates", "Find duplicates (md5)"),
-            ("dataset_stats", "Format and size stats"),
-            ("random_epoch_read", "Random epoch,\nread only"),
-            ("sequential_read_all_images", "Read all in order"),
-            ("random_epoch_read_decode_resize", "Random epoch,\n+ decode + resize"),
-            ("count_by_label", "Count by label"),
-        )
-        if results.has(task, "time")
-    ]
+    tasks = measured(results, "time", SPEEDUP_TASKS)
+    names = [name for _, name in tasks]
+    others = [layout for layout in results.layouts if layout != "original"]
+    if not others:
+        style(ax, "A. Speed-up", "no second layout measured")
+        name_rows(ax, names)
+        return
+    reference = "optimized" if "optimized" in others else others[0]
     ratios = [
         results.get(task, "time", "original").median
-        / results.get(task, "time", "optimized").median
+        / results.get(task, "time", reference).median
         for task, _ in tasks
     ]
     for row, ratio in enumerate(ratios):
-        ax.plot([1, ratio], [row, row], color=COLORS["optimized"], linewidth=2)
-        ax.plot(ratio, row, "o", color=COLORS["optimized"], markersize=8)
-        ax.annotate(
+        ax.plot([1, ratio], [row, row], color=COLORS[reference], linewidth=2)
+        ax.plot(ratio, row, "o", color=COLORS[reference], markersize=8)
+        label(
+            ax,
             f"{ratio:.2f}×" if ratio < 2 else f"{ratio:.1f}×",
-            (ratio, row),
-            xytext=(9 if ratio >= 1 else -9, 0),
-            textcoords="offset points",
+            ratio,
+            row,
+            9 if ratio >= 1 else -9,
             ha="left" if ratio >= 1 else "right",
-            va="center",
-            color=INK,
         )
     ax.axvline(1, color=SOFT_INK, linewidth=1)
     ax.set_xscale("log")
@@ -150,16 +195,20 @@ def draw_speedup(ax: Axes, results: Results) -> None:
     ticks = [t for t in (0.5, 1, 2, 5, 10, 20, 50, 100, 200) if t <= max(ratios) * 3]
     ax.set_xticks(ticks, [f"{t:g}×" for t in ticks])
     ax.minorticks_off()
-    name_rows(ax, [name for _, name in tasks])
-    style(ax, "A. Speed-up of optimize()", "original time ÷ optimized time (log scale)")
+    name_rows(ax, names)
+    style(
+        ax,
+        f"A. Speed-up of {NAMES[reference]}",
+        f"original time ÷ {NAMES[reference]} time (log scale)",
+    )
 
 
 def draw_epoch(ax: Axes, results: Results) -> None:
     longest = results.get("random_epoch_read_decode_resize", "time", "original").median
-    for row, (layout, color) in enumerate(COLORS.items()):
+    for row, layout in enumerate(results.layouts):
         read = results.get("random_epoch_read", "time", layout)
         total = results.get("random_epoch_read_decode_resize", "time", layout)
-        ax.barh(row, read.median, height=0.5, color=color)
+        ax.barh(row, read.median, height=0.5, color=COLORS[layout])
         ax.barh(
             row,
             total.median - read.median,
@@ -169,90 +218,60 @@ def draw_epoch(ax: Axes, results: Results) -> None:
             edgecolor="white",
             linewidth=1.5,
         )
-        ax.annotate(
-            f"read {number(read.median)}",
-            (0, row - 0.25),
-            xytext=(0, 3),
-            textcoords="offset points",
-            color=INK,
-        )
-        ax.annotate(
-            number(total.median),
-            (total.median, row),
-            xytext=(5, 0),
-            textcoords="offset points",
-            va="center",
-            color=INK,
-            fontweight="bold",
-        )
+        label(ax, f"read {number(read.median)}", 0, row - 0.25, 0, 3)
+        label(ax, number(total.median), total.median, row, 5, bold=True)
     ax.text(
         longest * 0.55, 0, "decode + resize", ha="center", va="center", color=SOFT_INK
     )
     ax.set_xlim(0, longest * ROOM)
-    name_rows(ax, list(NAMES.values()))
+    name_rows(ax, [NAMES[layout] for layout in results.layouts])
     style(ax, "B. One whole epoch: decoding dominates", "ms per epoch, 1 process")
 
 
 def draw_read(ax: Axes, results: Results) -> None:
     largest = 0.0
-    for row, (layout, color) in enumerate(COLORS.items()):
+    for row, layout in enumerate(results.layouts):
         stat = results.get("random_epoch_read", "time", layout)
         largest = max(largest, stat.high)
         ax.barh(
             row,
             stat.median,
             height=0.5,
-            color=color,
+            color=COLORS[layout],
             xerr=[[stat.median - stat.low], [stat.high - stat.median]],
             error_kw={"ecolor": INK, "elinewidth": 1, "capsize": 3},
         )
-        ax.annotate(
-            number(stat.median),
-            (stat.high, row),
-            xytext=(6, 0),
-            textcoords="offset points",
-            va="center",
-            color=INK,
-            fontweight="bold",
-        )
+        label(ax, number(stat.median), stat.high, row, 6, bold=True)
     ax.set_xlim(0, largest * ROOM)
-    name_rows(ax, list(NAMES.values()))
-    style(ax, "C. Random read: page index helps most", "ms per epoch, read only")
+    name_rows(ax, [NAMES[layout] for layout in results.layouts])
+    style(ax, "C. Random read, without decoding", "ms per epoch, read only")
 
 
 def draw_http(ax: Axes, results: Results, metric: str, log: bool) -> None:
-    tasks = [
-        (task, name)
-        for task, name in (
-            ("filter_by_size", "Filter: size ≥ median"),
-            ("class_subset_32", "32 images of one class"),
-            ("fetch_100_ids", "Fetch 100 ids"),
-            ("fetch_1_image", "Fetch 1 image"),
-            ("fetch_batch_of_32", "Fetch batch of 32"),
-            ("find_duplicates", "Find duplicates (md5)"),
-            ("dataset_stats", "Format and size stats"),
-        )
-        if results.has(task, metric)
-    ]
+    tasks = measured(results, metric, HTTP_TASKS)
+    layouts = results.layouts
+    spacing = 0.7 / len(layouts)
     largest, smallest = 0.0, float("inf")
     for row, (task, _) in enumerate(tasks):
-        for place, (layout, color) in enumerate(COLORS.items()):
-            y = row + (place - 1) * 0.25
-            value = results.get(task, metric, layout).median
+        for place, layout in enumerate(layouts):
+            try:
+                value = results.get(task, metric, layout).median
+            except KeyError:
+                continue  # not measured for this layout (index over HTTP)
+            y = row + (place - (len(layouts) - 1) / 2) * spacing
             largest = max(largest, value)
             smallest = min(smallest, value) if value > 0 else smallest
-            if log:  # a bar needs a zero, and a log axis has none
-                ax.plot(value, y, "o", color=color, markersize=8)
+            if log:
+                ax.plot(value, y, "o", color=COLORS[layout], markersize=8)
             else:
-                ax.barh(y, value, height=0.21, color=color)
-            ax.annotate(
+                ax.barh(y, value, height=spacing * 0.9, color=COLORS[layout])
+            label(
+                ax,
                 number(value) if log else f"{value:g}",
-                (value, y),
-                xytext=(8 if log else 4, 0),
-                textcoords="offset points",
-                va="center",
-                color=INK,
-                fontsize=9,
+                value,
+                y,
+                8 if log else 4,
+                size=9,
             )
     if log:
         ax.set_xscale("log")
@@ -268,27 +287,49 @@ def draw_http(ax: Axes, results: Results, metric: str, log: bool) -> None:
 
 def draw_total(ax: Axes, results: Results) -> None:
     epochs = list(range(11))
-    before = results.get("random_epoch_read", "time", "original").median
-    after = results.get("random_epoch_read", "time", "optimized").median
-    rewrite = results.get("run_optimize", "time", "optimized").median
-    load = results.get("load_all_to_ram_once", "time", "original").median
-    in_ram = results.get("random_epoch_from_ram", "time", "original").median
-    lines = [
-        ("original", COLORS["original"], 0.0, before),
-        ("optimized,\nrewrite included", COLORS["optimized"], rewrite, after),
-        ("original, loaded\nto RAM once", SOFT_INK, load, in_ram),
+    lines: list[tuple[str, str, float, float]] = [
+        (
+            "original",
+            COLORS["original"],
+            0.0,
+            results.get("random_epoch_read", "time", "original").median,
+        )
     ]
+    for layout, setup, extra in (
+        ("optimized", "run_optimize", "rewrite"),
+        ("index", "run_index", "write"),
+    ):
+        if layout in results.layouts and results.has(setup, "time"):
+            lines.append(
+                (
+                    f"{layout},\n{extra} included",
+                    COLORS[layout],
+                    results.get(setup, "time", layout).median,
+                    results.get("random_epoch_read", "time", layout).median,
+                )
+            )
+    if results.has("load_all_to_ram_once", "time") and results.has(
+        "random_epoch_from_ram", "time"
+    ):
+        lines.append(
+            (
+                "original, loaded\nto RAM once",
+                SOFT_INK,
+                results.get("load_all_to_ram_once", "time", "original").median,
+                results.get("random_epoch_from_ram", "time", "original").median,
+            )
+        )
     for name, color, start, step in lines:
         totals = [(start + step * epoch) / 1000 for epoch in epochs]
         ax.plot(epochs, totals, color=color, linewidth=2)
-        ax.annotate(
+        label(
+            ax,
             f"{name}\n{totals[-1]:.2f} s",
-            (epochs[-1], totals[-1]),
-            xytext=(6, 0),
-            textcoords="offset points",
+            epochs[-1],
+            totals[-1],
+            6,
             va="bottom" if totals[-1] < 0.1 else "center",
-            color=INK,
-            fontsize=9,
+            size=9,
         )
     ax.set_xlim(0, 14.5)
     ax.set_xticks(range(0, 11, 2))
@@ -318,21 +359,21 @@ def main() -> None:
     draw_total(panels[5], results)
 
     handles = [
-        Line2D([], [], marker="s", linestyle="", markersize=9, color=color)
-        for color in COLORS.values()
+        Line2D([], [], marker="s", linestyle="", markersize=9, color=COLORS[layout])
+        for layout in results.layouts
     ]
     figure.legend(
         handles,
-        list(NAMES.values()),
+        [NAMES[layout] for layout in results.layouts],
         loc="upper center",
         bbox_to_anchor=(0.5, 0.955),
-        ncols=3,
+        ncols=max(1, len(results.layouts)),
         frameon=False,
         fontsize=11,
     )
     dataset = folder.name.removesuffix("-local").replace("-", " ")
     figure.suptitle(
-        f"duckroom optimize(): local benchmark on {dataset}",
+        f"duckroom local benchmark on {dataset}",
         y=0.985,
         fontsize=15,
         fontweight="bold",

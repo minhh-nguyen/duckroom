@@ -8,6 +8,7 @@ import random
 from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 from typing import cast
 
@@ -44,9 +45,12 @@ class Selection:
         """Return the bytes of the image at this position in the selection."""
         return self.fetch([position])[0]
 
-    @property
+    @cached_property
     def labels(self) -> list[int | None]:
-        """Return the label of every image left, in the same order as ids."""
+        """Return the label of every image left, in the same order as ids.
+
+        Read from the index once, then kept on this selection.
+        """
         if self.label_column is None:
             raise ValueError("This index has no label column")
         rows = self.query(
@@ -125,10 +129,14 @@ class Selection:
             raise ValueError(f"Cannot sample {n} of {len(self.ids)} images")
         return replace(self, ids=tuple(sorted(random.Random(seed).sample(self.ids, n))))
 
-    def fetch(self, positions: Sequence[int]) -> list[bytes]:
+    def fetch(
+        self, positions: Sequence[int], con: duckdb.DuckDBPyConnection | None = None
+    ) -> list[bytes]:
         """Return the bytes of the images at these positions, in this order.
 
         This reads through DuckDB: correct, but it can scan the whole original file.
+        Pass con to reuse a connection; otherwise a one-thread connection is opened
+        and closed here.
         """
         wanted = [self.id_at(position) for position in positions]
         rows_by_file: dict[int, list[int]] = {}
@@ -136,10 +144,14 @@ class Selection:
             number = bisect_right(self.bases, image_id) - 1
             rows_by_file.setdefault(number, []).append(image_id - self.bases[number])
         found: dict[int, bytes] = {}
-        con = duckdb.connect()
+        # One thread: a DataLoader worker has its own process, and more threads here fight the
+        # other workers for the same cores.
+        connection = con
+        if connection is None:
+            connection = duckdb.connect(config={"threads": 1})
         try:
             for number, rows in rows_by_file.items():
-                result = con.execute(
+                result = connection.execute(
                     f"SELECT file_row_number, {self.image_sql} "
                     + "FROM read_parquet(?, file_row_number = true) "
                     + "WHERE file_row_number IN (SELECT unnest(?::BIGINT[]))",
@@ -149,7 +161,8 @@ class Selection:
                     if data is not None:  # a NULL image is reported below
                         found[self.bases[number] + cast(int, row)] = cast(bytes, data)
         finally:
-            con.close()
+            if con is None:
+                connection.close()
         images: list[bytes] = []
         for image_id in wanted:
             if image_id not in found:

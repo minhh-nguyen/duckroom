@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Run the whole benchmark: five datasets, one after the other, then draw the reports.
+# Run the whole benchmark: three datasets, one after the other, then draw the reports.
 # Never run two benchmarks at once: each uses every core, and they would disturb each other.
 #
 # From the python folder:  benchmarks/run_all.sh
@@ -32,8 +32,6 @@ run() {  # name  files  image-column  label-column
 ONLY=$1
 
 run beans-local     "data/beans/data/train-*.parquet"                 image.bytes labels
-run alzheimer-local "data/Falah_Alzheimer_MRI/train-*.parquet"        image.bytes label
 run pet-local       "data/timm_oxford-iiit-pet/train-*.parquet"       image.bytes label
-run cats-local      "data/microsoft_cats_vs_dogs/train-*.parquet"     image.bytes labels
 run cifar10-local   "data/uoft-cs_cifar10/train-*.parquet"            img.bytes   label
 echo "=== done  $(date +%T)"

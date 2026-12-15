@@ -82,7 +82,7 @@ print(train[0])       # the bytes of the first image left
 | `len(images)`                 | Number of images left                                           |
 | `images[0]`                   | The bytes of one image; a negative position counts from the end |
 | `images.ids`                  | Ids in the original dataset, sorted                             |
-| `images.labels`               | Labels, in the same order as `ids`                              |
+| `images.labels`               | Labels, in the same order as `ids`; read once and cached        |
 
 Conditions of `filter()`: `split`, `label`, `min_width`, `min_height`, `min_size`, `format`,
 `device`. `label` takes a class name or its number.
@@ -98,9 +98,36 @@ Conditions of `filter()`: `split`, `label`, `min_width`, `min_height`, `min_size
 - Values given to `filter()` go to DuckDB as query parameters, never into the SQL text.
 - An image that is `NULL` in the original files raises an error when it is read.
 
-**Reading is slow in this version.** `images[i]` and `fetch()` read through DuckDB from the original
-files. They return the right bytes, but DuckDB reads a whole row group to get one image. A faster
-path that reads only the needed page is the next step; see `docs/index-plan.md`.
+**Reading is slow in this version.** `images[i]`, `fetch()` and `dataset()` read through DuckDB from
+the original files. They return the right data, but DuckDB reads a whole row group to get one image.
+`dataset` reuses one DuckDB connection per process and drops it when pickled, so a `DataLoader`
+worker opens its own connection. `dataset.__getitems__(positions)` (used by a batched `DataLoader`)
+reads the whole batch in one query. `Selection.fetch()` uses one thread, so workers do not fight
+for the cores. A faster path that reads only the needed page is the next step; see
+`docs/index-plan.md`.
+
+## `dataset()`
+
+```python
+train = duckroom.dataset(images, transform=transform)  # transform may be None
+image, label = train[0]  # a PIL RGB image (or the transform result), and its label
+```
+
+`dataset()` wraps a selection in a PyTorch-style dataset with `__len__`, `__getitem__` and
+`__getitems__` (one query for a batch of images). It reads the labels once and keeps them in memory.
+Images are decoded with Pillow (`Image.open(...).convert("RGB")`) when they are accessed. Each
+process opens one DuckDB connection lazily and reuses it; the connection is dropped when the dataset
+is pickled, so a `DataLoader` can send it to worker processes. `transform` is any callable that
+takes a PIL image; if the index has no label column, `dataset()` stops with an error.
+
+```python
+from torch.utils.data import DataLoader
+
+loader = DataLoader(train, batch_size=32, num_workers=4)
+```
+
+`dataset()` is a shortcut for the usual PIL decode, so it is not faster by itself: use a
+`DataLoader` with several workers to decode images in parallel.
 
 ## Setup
 
@@ -116,7 +143,7 @@ From this folder, after building the extension (`make` in the repository root):
 
 ```sh
 DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension \
-  uv run --no-project --with duckdb==2.0.1 --with pytest --with pyarrow \
+  uv run --no-project --with duckdb==2.0.1 --with pyarrow --with pillow --with pytest \
   python -m pytest tests -q
 ```
 
@@ -124,9 +151,10 @@ One file only, for example the selection tests:
 
 ```sh
 DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension \
-  uv run --no-project --with duckdb==2.0.1 --with pytest --with pyarrow \
+  uv run --no-project --with duckdb==2.0.1 --with pytest --with pyarrow --with pillow \
   python -m pytest tests/test_selection.py -x -q
 ```
 
-The test files are `test_audit.py`, `test_index.py`, `test_optimize.py` and `test_selection.py`.
+The test files are `test_audit.py`, `test_dataset.py`, `test_index.py`, `test_optimize.py` and
+`test_selection.py`.
 Tests that use Pet or CIFAR-10 are skipped when the dataset is not downloaded in `data/`.

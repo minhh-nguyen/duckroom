@@ -16,7 +16,9 @@ ones. `optimize()` stays as an option, and gets no new work.
 - Write it in **Python first**. Move a step to C++ only when a measurement on ImageNet shows that the
   step is too slow. The API does not change, and both versions must write the same index.
 - Published numbers come only from datasets that papers use: **CIFAR-10, Oxford-IIIT Pet and
-  ImageNet-1k** (4 train shards). beans, cats_vs_dogs and Alzheimer_MRI are for testing only.
+  ImageNet-1k**. ImageNet-1k has 294 train shards on the Hub; the two in `data/`
+  (`train-00000-of-00294.parquet`, `train-00001-of-00294.parquet`) hold 8,716 images and 1,000
+  classes, with image column `image.bytes` and label column `label`. beans is for testing only.
 - Minh writes the code. Claude explains, reviews and measures.
 
 ## How it works
@@ -41,7 +43,6 @@ Every image was byte-identical to what DuckDB reads. All pages of these four fil
 | ------------- | ------ | --------------- | ------------------- | ------------------ |
 | beans         | 1034   | 40 KB (0.03%)   | 10.2 ms             | 0.94 ms            |
 | Pet           | 3680   | 133 KB (0.04%)  | 18.0 ms             | 1.10 ms            |
-| Alzheimer_MRI | 5120   | 152 KB (0.67%)  | 2.0 ms              | 0.23 ms            |
 | CIFAR-10      | 50,000 | 1383 KB (1.16%) | 6.3 ms              | 0.27 ms            |
 
 Do not publish these times: another benchmark was running, and the index was read by plain Python
@@ -53,27 +54,31 @@ Many machine learning engineers do not write SQL, so every common task has a pla
 stays available for the rest.
 
 ```python
-duckroom.index("pet/data", split="train", out="pet.index.parquet")
+duckroom.index("pet/data", out="pet.index.parquet")
 images = duckroom.open("pet.index.parquet")
 
 train = images.filter(min_width=256, min_height=256).drop_duplicates()
+photos = duckroom.dataset(train, transform=transform)
 
-len(train)     # number of images left
-train[0]       # the bytes of the first image left
-train.ids      # their ids in the original dataset
-train.labels   # their labels, in the same order
+len(train)              # number of images left
+train[0]                # the bytes of the first image left
+train.ids               # their ids in the original dataset
+train.labels            # their labels, in the same order
+image, label = photos[0]  # PIL RGB image after transform, and its label
 ```
 
-| Method                        | What it does                                              |
-| ----------------------------- | --------------------------------------------------------- |
-| `filter(...)`                 | Keep the images that meet all conditions                  |
-| `drop_duplicates()`           | Keep the first of several byte-identical images           |
-| `sample(n, seed=0)`           | Choose `n` random images, the same ones for the same seed |
-| `where("width > 2 * height")` | The same as `filter`, with a SQL condition                |
-| `fetch([0, 5, 9])`            | The bytes of several images, in this order                |
+| Method or function                   | What it does                                                                   |
+| ------------------------------------- | ------------------------------------------------------------------------------ |
+| `filter(...)`                        | Keep the images that meet all conditions                                       |
+| `drop_duplicates()`                  | Keep the first of several byte-identical images                                |
+| `sample(n, seed=0)`                  | Choose `n` random images, the same ones for the same seed                      |
+| `where("width > 2 * height")`        | The same as `filter`, with a SQL condition on the index columns                |
+| `fetch([0, 5, 9])`                   | The bytes of several images, in this order                                     |
+| `duckroom.dataset(images, transform)` | A PyTorch-style dataset: `(PIL RGB image, label)` per position; labels read once |
 
-Conditions of `filter()`: `min_width`, `min_height`, `min_size`, `format`, `label`, `device`,
-`exclude_declared_ai`. Start with these; add one only when a user needs it.
+Conditions of `filter()`: `split`, `label`, `min_width`, `min_height`, `min_size`, `format`,
+`device`. Start with these; add one only when a user needs it. `exclude_declared_ai` is planned but
+not written yet.
 
 Rules:
 
@@ -82,7 +87,6 @@ Rules:
 - `label` accepts the class name (`"Abyssinian"`) or its number. `source.py` already reads the names.
 - An unknown column, label or format is an error that lists the valid ones, never an empty result.
 - An image without a readable width does not pass `min_width`.
-- `exclude_declared_ai` drops images whose file declares it. It does not detect AI images.
 - Values go to DuckDB as query parameters, never pasted into the SQL text. `where()` is SQL by design,
   so it must not receive text from strangers.
 
@@ -116,42 +120,30 @@ class Photos(Dataset):
 **Target** (duckroom; the lines marked `# duckroom` are where it is used):
 
 ```python
-import io
-
 import duckroom
-from PIL import Image
-from torch.utils.data import Dataset
 
 duckroom.index("pet/data", out="pet.index.parquet")                  # duckroom, once
 images = duckroom.open("pet.index.parquet")                          # duckroom
 train = images.filter(split="train", min_width=256, min_height=256)  # duckroom, no decoding
+photos = duckroom.dataset(train, transform=transform)                # duckroom: decode + label
 
-
-class Photos(Dataset):
-    def __init__(self, images, transform):
-        self.images, self.labels, self.transform = images, images.labels, transform  # duckroom
-
-    def __len__(self):
-        return len(self.images)  # duckroom
-
-    def __getitem__(self, i):
-        image = Image.open(io.BytesIO(self.images[i])).convert("RGB")  # duckroom gives the bytes
-        return self.transform(image), self.labels[i]  # duckroom: labels
+image, label = photos[0]
 ```
 
-Use it as `Photos(train, transform)`.
+`photos[0]` is a pair: a PIL RGB image after `transform`, and its label. A `DataLoader` can use
+`photos` directly.
 
-| Step           | Original                                       | With duckroom                                             |
-| -------------- | ---------------------------------------------- | --------------------------------------------------------- |
-| Filter by size | Decode every image to read its size            | Read two columns of the index; no image is decoded        |
-| Extra disk     | `load_dataset` writes its own Arrow cache      | One small index file                                      |
-| Read image `i` | Done by `datasets`, already decoded            | `train[i]` returns the bytes; decoding stays with you     |
-| Labels         | `row["label"]`                                 | `train.labels`                                            |
-| Several runs   | The filter runs again unless `datasets` caches | `index()` once; `open()` and `filter()` are quick         |
+| Step           | Original                                       | With duckroom                                                    |
+| -------------- | ---------------------------------------------- | ---------------------------------------------------------------- |
+| Filter by size | Decode every image to read its size            | Read two columns of the index; no image is decoded               |
+| Extra disk     | `load_dataset` writes its own Arrow cache      | One small index file                                             |
+| Read image `i` | Done by `datasets`, already decoded            | `photos[i]` returns a PIL RGB image and its label                |
+| Labels         | `row["label"]`                                 | `photos.labels`                                                  |
+| Several runs   | The filter runs again unless `datasets` caches | `index()` once; `open()` and `filter()` are quick                |
 
-The claims in the rows "Filter by size", "Extra disk" and "Several runs" are not measured yet; step 0
-measures them. `train.labels` and `train[i]` do not exist in the code yet. The index is a normal parquet
-file, so SQL on it works in plain DuckDB, without the extension.
+Step 0 measured the claims in the rows "Filter by size", "Extra disk" and "Several runs" (see below).
+`Selection.labels`, `Selection[i]` and `duckroom.dataset()` exist; the fast read path is still the next
+step. The index is a normal parquet file, so SQL on it works in plain DuckDB, without the extension.
 
 ## The index file
 
@@ -184,6 +176,41 @@ extra disk, random read time, and a whole epoch with decoding. Run it on a machi
 
 - **Go on** if random reads are about as fast and the extra disk is much smaller.
 - **Stop and think** if reads are clearly slower.
+
+#### Step 0 result, 2026-12-15
+
+Machine: Apple M5, 10 cores, 24 GiB RAM; one process; files in the OS page cache; Python 3.15.2,
+DuckDB 2.0.1, pyarrow 26.0.1, Pillow 13.0.0, datasets 5.2.0. Median of 3 runs (5 for single and batch
+reads). Train split: Pet 3680 rows (377.6 MB), CIFAR-10 50,000 rows (119.7 MB). The prototype was
+rebuilt for this test: plain Python reads the Snappy fragments of dictionary pages with `os.pread` and
+`pyarrow.Codec`. The index is what `duckroom.index()` writes now (metadata columns only). Every image
+read by the prototype was byte-identical (md5) to DuckDB's: 3680 and 50,000 images, 0 mismatches.
+
+| Measurement                          | Pet: `load_dataset` | Pet: index | CIFAR-10: `load_dataset` | CIFAR-10: index |
+| ------------------------------------ | ------------------- | ---------- | ------------------------ | --------------- |
+| Preparation time                     | 564 ms              | 95 ms      | 201 ms                   | 108 ms          |
+| Extra disk                           | 378.2 MB            | 105 KB     | 114.0 MB                 | 1.10 MB         |
+| Filter by width and height           | 2.73 s              | 15.5 ms    | 1.53 s                   | 42.4 ms         |
+| One random image                     | 0.68 ms             | 0.021 ms   | 0.040 ms                 | 0.0073 ms       |
+| Batch of 32 random images            | 23.7 ms             | 0.67 ms    | 1.25 ms                  | 0.20 ms         |
+| Random epoch, read without decoding  | 2.73 s              | 0.083 s    | 2.03 s                   | 0.34 s          |
+| Random epoch, decode and resize 224  | 5.05 s              | 5.02 s     | 9.06 s                   | 8.64 s          |
+
+Notes:
+
+- "Preparation time" is `load_dataset()` with a fresh cache against `index()` writing a new file.
+- "Extra disk" is the Arrow cache written by `load_dataset()` (100% and 95% of the original file)
+  against the index file (0.03% and 0.92% of the original file). The index has no read columns yet;
+  they will add a little, more on CIFAR-10 (50,000 rows).
+- "Filter by width and height": Pet asks for 256x256 and keeps 3153 of 3680 rows; the index time is
+  `open()` plus `filter()`. CIFAR-10 images are all 32x32, so its filter keeps all 50,000 rows and
+  only measures the pass over every row. A second identical `datasets` filter call ran again at full
+  cost in this test (2.69 s on Pet, 1.52 s on CIFAR-10).
+- `load_dataset()` returns a PIL image; the prototype returns the image bytes.
+
+Decision: **Go on**. Random reads are 6 to 33 times faster with the index, and the extra disk is
+about 100 to 1000 times smaller. A whole epoch with decoding takes almost the same time, because
+decoding is most of it. Do not promise faster training.
 
 ### A. The simple API: `duckroom/selection.py`
 
@@ -254,8 +281,8 @@ Done when: every image of CIFAR-10 and Pet is byte-identical to DuckDB's, also w
 ### 7. Benchmark
 
 Add the layout "original + index" and `load_dataset()`, and a column for extra disk. Keep only the
-three official datasets in `run_all.sh`. Then run ImageNet: check its codec, columns and number of
-classes first.
+three official datasets in `run_all.sh`. Then run ImageNet: its columns and classes are known
+(`image.bytes`, `label`, 1,000 classes, 294 train shards); check its codec first.
 
 ### 8. C++, only if step 7 asks for it
 
