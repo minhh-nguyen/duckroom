@@ -1,9 +1,9 @@
 # Benchmarks
 
 Compare the layouts of a parquet image dataset on this machine: the original files, the output of
-`optimize()` (with and without its page index), and the small index file `duckroom.index()` writes.
-Times are local reads with the files in the OS page cache. Bytes and requests are counted by an HTTP
-server on this machine: they show what DuckDB asks for, not how fast a network is.
+`optimize()` (with and without its page index), the small index file `duckroom.index()` writes, and
+an ML baseline. Times are local reads with the files in the OS page cache. Bytes and requests are
+counted by an HTTP server on this machine: they show what DuckDB asks for, not how fast a network is.
 
 ## Run
 
@@ -33,8 +33,8 @@ PYTHONPATH=. uv run --no-project --with duckdb==2.0.1 --with pyarrow --with pill
 
 Options:
 
-- `--layouts`: comma list from `original`, `optimized_no_page_index`, `optimized`, `index`. The
-  default is `original,optimized_no_page_index,optimized`. `original` is required.
+- `--layouts`: comma list from `original`, `optimized`, `index`. The default is all three.
+  `original` is required.
 - `--skip`: comma list of workload names to leave out, for example
   `--skip random_epoch_read_decode_resize`.
 - `--reps`: repeats of each workload (default 10).
@@ -54,17 +54,24 @@ Options:
 | `optimize()`                | Files written by `optimize()`: one page per image, page index                                                              |
 | `optimize()`, no page index | The same files written again without the page index                                                                        |
 | `index`                     | The index file from `duckroom.index()`; images come from the original files through DuckDB (the slow path in this version) |
+| `ml`                        | ML baseline: PyArrow + Pillow in one Python process; image bytes and labels are loaded once into RAM, then read from memory |
 
 For the `index` layout, HTTP fetch workloads are skipped because the index reads local files only,
 and `sequential_read_all_images` reads the original files. `run_index` times how long `index()`
 takes to write the index file, like `run_optimize` does for `optimize()`.
 
+The `ml` baseline runs only when the source files fit in half the RAM. It records `run_ml_load`
+(reading the parquet files with PyArrow and materializing image bytes in Python lists) and the same
+workloads as the other layouts, using Pillow and Python loops instead of DuckDB. Its rows use
+`threads=1` because it is one Python process. HTTP workloads are not measured for `ml`, and its
+lookup workloads (`fetch_1_image`, `fetch_100_ids`) are list indexing, not reads from storage.
+
 ## What is measured
 
-The baseline is the same SQL on the original parquet files, which is what a user does without
-`optimize()` or `index()`. Thresholds come from the data, so every dataset gets the same kind of
-workload: "size >= median" keeps half of the images, whatever the dataset. The layouts must return
-identical answers, or the run stops.
+The SQL baseline is the same SQL on the original parquet files, which is what a user does with
+DuckDB without `optimize()` or `index()`. The `ml` baseline uses PyArrow + Pillow instead. Thresholds
+come from the data, so every dataset gets the same kind of workload: "size >= median" keeps half of
+the images, whatever the dataset. The layouts must return identical answers, or the run stops.
 
 | Workflow           | Workload                                                                             |
 | ------------------ | ------------------------------------------------------------------------------------ |

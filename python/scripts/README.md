@@ -68,7 +68,8 @@ duckroom.optimize(data, split="train", out="data/beans-optimized")
 - **After an interrupted download**, run it again. An incomplete file is named `.tmp`, so it is
   downloaded again from the start.
 - **`no parquet files listed`** means that the name is wrong, or that the dataset is private or gated:
-  the script sends no token. It stops there with exit code 1.
+  the script sends a token only when `HF_TOKEN` is set (see above), and a missing or wrong one
+  looks the same. It stops there with exit code 1.
 - **Datasets with several configurations** end up mixed: files of the same split are numbered
   together, whatever their configuration.
 - The files are the parquet version that Hugging Face makes of each dataset. For a very large dataset

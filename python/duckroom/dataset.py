@@ -15,7 +15,9 @@ T = TypeVar("T")
 T_co = TypeVar("T_co", covariant=True)
 
 
-class ImageDataset(Generic[T_co]):
+# Generic[...] and not `class ImageDataset[T_co]`: the PEP 695 form makes the dataset() overloads
+# fail the type check.
+class ImageDataset(Generic[T_co]):  # noqa: UP046
     """The images of a Selection, decoded to RGB, with their labels.
 
     Each process opens one DuckDB connection lazily and reuses it. The connection is
@@ -99,9 +101,9 @@ def dataset(images: Selection, transform: None = None) -> ImageDataset[Image.Ima
 
 
 @overload
-def dataset[
-    T
-](images: Selection, transform: Callable[[Image.Image], T]) -> ImageDataset[T]: ...
+def dataset[T](
+    images: Selection, transform: Callable[[Image.Image], T]
+) -> ImageDataset[T]: ...
 
 
 def dataset(

@@ -201,3 +201,38 @@ def test_real_dataset_fetch_returns_the_original_bytes(
         ).fetchall()
     }
     assert selection.fetch(positions) == [expected[p] for p in positions]
+
+
+def test_repr_does_not_print_every_id(images: Path) -> None:
+    assert repr(open_index(images)) == "Selection(4 images of 'index.parquet')"
+
+
+@pytest.mark.parametrize(
+    ("format", "device", "column"),
+    [("nope", None, "format"), (None, "nope", "device")],
+)
+def test_an_unknown_format_or_device_is_an_error_that_lists_the_valid_ones(
+    images: Path, format: str | None, device: str | None, column: str
+) -> None:
+    with pytest.raises(ValueError, match=f"No {column} 'nope'; the values are"):
+        _ = open_index(images).filter(format=format, device=device)
+
+
+def test_a_known_format_keeps_the_images_of_that_format(images: Path) -> None:
+    assert open_index(images).filter(format="jpeg").ids == (0, 1, 2)
+
+
+def test_a_text_label_column_filters_by_its_values(tmp_path: Path) -> None:
+    con = duckdb.connect()
+    _ = con.execute(
+        "COPY (SELECT {bytes: ?::BLOB, path: NULL} AS image, 'cat' AS label "
+        + "UNION ALL SELECT {bytes: ?::BLOB, path: NULL}, 'dog') "
+        + f"TO '{tmp_path / 'train.parquet'}' (FORMAT parquet)",
+        [PHOTO, OTHER],
+    )
+    selection = open_index(index(tmp_path, out=tmp_path / "idx" / "index.parquet"))
+    assert selection.filter(label="dog").ids == (1,)
+    with pytest.raises(
+        ValueError, match=r"No label 'fox'; the values are \['cat', 'dog'\]"
+    ):
+        _ = selection.filter(label="fox")

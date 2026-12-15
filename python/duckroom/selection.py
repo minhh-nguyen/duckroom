@@ -21,7 +21,7 @@ from duckroom.source import INDEX_KEY, quote
 IN_SELECTION = "id IN (SELECT unnest(?::BIGINT[]))"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Selection:
     """The images of an index that are left after some filters.
 
@@ -37,6 +37,9 @@ class Selection:
     files: tuple[str, ...]  # the original files, as absolute paths
     bases: tuple[int, ...]  # the id of the first image of each original file
     image_sql: str  # SQL expression for the image bytes in an original file
+
+    def __repr__(self) -> str:
+        return f"Selection({len(self.ids)} images of {self.path.name!r})"
 
     def __len__(self) -> int:
         return len(self.ids)
@@ -91,8 +94,8 @@ class Selection:
                 )
             add("split", "=", split)
         if label is not None:
-            number = self.label_number(label)  # raises if there is no label column
-            add(cast(str, self.label_column), "=", number)
+            value = self.label_value(label)  # raises if there is no label column
+            add(cast(str, self.label_column), "=", value)
         if min_width is not None:
             add("width", ">=", min_width)
         if min_height is not None:
@@ -100,9 +103,9 @@ class Selection:
         if min_size is not None:
             add("size", ">=", min_size)
         if format is not None:
-            add("format", "=", format)
+            add("format", "=", self.known_value("format", format))
         if device is not None:
-            add("device", "=", device)
+            add("device", "=", self.known_value("device", device))
         return self.narrow(conditions, params)
 
     def where(self, condition: str) -> Selection:
@@ -178,25 +181,38 @@ class Selection:
             raise IndexError(f"Position {position} is outside {len(self.ids)} images")
         return self.ids[position]
 
-    def label_number(self, label: str | int) -> int:
-        """Return the number of a class given by its name or its number."""
+    def label_value(self, label: str | int) -> str | int:
+        """Return what the label column holds for a class given by name or number.
+
+        With class names the column holds numbers. Without them it holds either numbers
+        or text, so the value must be one the column has.
+        """
         if self.label_column is None:
             raise ValueError("This index has no label column")
+        if self.classes is None:
+            return self.known_value(self.label_column, label)
         if isinstance(label, int):
-            if self.classes is not None and not 0 <= label < len(self.classes):
+            if not 0 <= label < len(self.classes):
                 raise ValueError(
                     f"No class number {label}; there are {len(self.classes)} classes"
                 )
             return label
-        if self.classes is None:
-            raise ValueError(
-                f"This index has no class names, so pass the number, not {label!r}"
-            )
         if label not in self.classes:
             raise ValueError(
                 f"No class {label!r}; the classes are {list(self.classes)}"
             )
         return self.classes.index(label)
+
+    def known_value(self, column: str, value: str | int) -> str | int:
+        """Return value if the index has it in this column, else raise and list the valid ones."""
+        rows = self.query_index(
+            f"SELECT DISTINCT {quote(column)} FROM read_parquet(?) "
+            + f"WHERE {quote(column)} IS NOT NULL ORDER BY 1"
+        )
+        valid = [cast(str | int, row[0]) for row in rows]
+        if value not in valid:
+            raise ValueError(f"No {column} {value!r}; the values are {valid}")
+        return value
 
     def narrow(self, conditions: list[str], params: list[object]) -> Selection:
         """Return the selection of the images that also meet every condition."""
@@ -208,11 +224,18 @@ class Selection:
 
     def query(self, sql: str, params: list[object]) -> list[tuple[object, ...]]:
         """Run sql on the index. Its first two parameters are the index path and the ids."""
+        return self.run(sql, [str(self.path), list(self.ids), *params])
+
+    def query_index(self, sql: str) -> list[tuple[object, ...]]:
+        """Run sql on the whole index, whatever the selection. Its one parameter is the path."""
+        return self.run(sql, [str(self.path)])
+
+    @staticmethod
+    def run(sql: str, params: list[object]) -> list[tuple[object, ...]]:
+        """Run sql on a connection that lives only for this call."""
         con = duckdb.connect()
         try:
-            return con.execute(
-                sql, [str(self.path), list(self.ids), *params]
-            ).fetchall()
+            return con.execute(sql, params).fetchall()
         finally:
             con.close()
 
