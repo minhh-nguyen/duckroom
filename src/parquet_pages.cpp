@@ -1,0 +1,53 @@
+// Reads the varint at data[offset] and moves offset past it.
+// Returns false when the number runs past size or is longer than 10 bytes.
+#include <cstddef>
+#include <cstdint>
+
+constexpr uint8_t BYTE_PART_LENGTH = 7;
+
+// used for signed numbers
+// idea: small numbers use less byte, big numbers uses more bytes
+void zigzag() {
+	// e.g., 300 = 100101100 (9 bit)
+	// part 1: 0101100  (= 44)
+	// part 2: 0000010  (= 2)
+	// byte 0: 1 0101100 = 0xAC it has 2nd part -> 1 at the beginning
+	// byte 1: 0 0000010 = 0x02
+}
+
+// used for unsigned numbers
+// moved through each byte buffer and decompress
+bool ReadVarint(const uint8_t *data, size_t size, size_t &offset, uint64_t &value) {
+	// (0xAC & 0x7F) = 44
+	// (0x02 & 0x7F) << 7 = 256
+	// 44 + 256 = 300
+	// Task: decompress
+	//
+	// parser never reads when goes out of buffer
+	// Return false when:
+	// offset >= size when parser still needs to read. Buffer has been stop in the middle
+	// did read 10 byte but still has 1 flag -> false data
+	value = 0;
+	uint64_t shift = 0;
+	for (;;) {
+		if (offset >= size) {
+			return false;
+		}
+		uint64_t byte = data[offset];
+		offset++;
+		// bit mask
+		// 0x7F = 0111 1111
+		// 0x80 = 1000 0000
+		value |= (byte & 0x7F) << shift;
+		if (shift == 63 && (byte & 0x7E)) {
+			return false;
+		}
+		if ((byte & 0x80) == 0) {
+			return true;
+		}
+		shift += BYTE_PART_LENGTH;
+		if (shift >= 70) { // go over 10 byte * BYTE_PART_LENGTH -> false data
+			return false;
+		}
+	}
+}
