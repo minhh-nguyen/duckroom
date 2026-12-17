@@ -1,3 +1,4 @@
+#include "read_varint.hpp"
 #define DUCKDB_EXTENSION_MAIN
 
 #include "duckroom_extension.hpp"
@@ -34,6 +35,7 @@ static void LoadInternal(ExtensionLoader &loader) {
 	    "Returns the metadata of a JPEG or PNG image stored as a BLOB, as a STRUCT with the columns of read_exif.",
 	    "SELECT image_metadata(content).device FROM read_blob('photo.jpg')"));
 	loader.RegisterFunction(std::move(image_metadata));
+	loader.RegisterFunction(GetReadVarintFunction());
 }
 
 void DuckroomExtension::Load(ExtensionLoader &loader) {
