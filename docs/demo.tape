@@ -1,7 +1,7 @@
-# Records docs/demo.gif. Run from the repository root:
+# Records docs/demo.gif. Run from the repository root, after `make`:
 #   vhs docs/demo.tape
-# Needs DuckDB v2.0.1 on PATH (the version the community build targets) and
-# network access the first time, to INSTALL duckroom FROM community.
+# Uses the local build of the extension (build/release), because read_varint is not in the
+# community build yet. Needs the DuckDB shell that `make` builds. Writes /tmp/duckroom-demo.parquet.
 Output docs/demo.gif
 
 Set Shell "bash"
@@ -14,109 +14,71 @@ Set Theme "Catppuccin Mocha"
 
 # DuckDB switches to a plain "agent" output when AI_AGENT is set; the demo wants the normal shell.
 Hide
-Type "unset AI_AGENT; export PS1='$ '; clear"
+Type "unset AI_AGENT; export PS1='$ '; rm -f /tmp/duckroom-demo.parquet; clear"
 Enter
 Show
 
-Type "duckdb"
+Type "./build/release/duckdb -unsigned"
 Enter
 Sleep 500ms
-Type "INSTALL duckroom FROM community;"
-Enter
-Sleep 2s
-Type "LOAD duckroom;"
+Type "LOAD 'build/release/extension/duckroom/duckroom.duckdb_extension';"
 Enter
 Sleep 500ms
 
 # Ctrl+L clears the DuckDB shell screen between scenes
-Type "-- One row per image: size, format, pixels, orientation (globs: *, **, ~)"
+Ctrl+L
+Type "-- 1. read_exif: one row per file in a folder (globs: *, **, ~)"
 Enter
-Type "SELECT filename, size, format, width, height, orientation FROM read_exif('test/data/*') ORDER BY 1;"
+Type "SELECT filename, size, format, width, height FROM read_exif('test/data/*')"
 Enter
-Sleep 3s
+Type "WHERE format IS NOT NULL ORDER BY 1;"
+Enter
+Sleep 3500ms
 
 Ctrl+L
-Type "-- Camera, lens and software"
+Type "-- 2. Which camera, which lens, when?"
 Enter
-Type "SELECT filename, brand, device, software, left(lens, 36) AS lens"
+Type "SELECT filename, device, lens, taken_at, iso FROM read_exif('test/data/**/*')"
 Enter
-Type "FROM read_exif('test/data/**/*') WHERE device IS NOT NULL"
-Enter
-Type "ORDER BY 1;"
-Enter
-Sleep 3s
-
-Ctrl+L
-Type "-- Capture settings"
-Enter
-Type "SELECT filename, iso, f_number, round(exposure_time, 4) AS exposure_s,"
-Enter
-Type "       focal_length, focal_length_35mm, flash"
-Enter
-Type "FROM read_exif('test/data/**/*') WHERE iso IS NOT NULL"
-Enter
-Type "ORDER BY 1;"
-Enter
-Sleep 3s
-
-Ctrl+L
-Type "-- Time, time zone and place"
-Enter
-Type "SELECT filename, taken_at, taken_at_utc,"
-Enter
-Type "       round(latitude, 4) AS latitude, round(longitude, 4) AS longitude,"
-Enter
-Type "       altitude"
-Enter
-Type "FROM read_exif('test/data/**/*')"
-Enter
-Type "WHERE taken_at_utc IS NOT NULL OR latitude IS NOT NULL"
-Enter
-Type "ORDER BY 1;"
-Enter
-Sleep 3s
-
-Ctrl+L
-Type "-- XMP: title, author and keywords"
-Enter
-Type "SELECT filename, title, author, keywords"
-Enter
-Type "FROM read_exif('test/data/**/*') WHERE title IS NOT NULL ORDER BY 1;"
-Enter
-Sleep 3s
-
-Ctrl+L
-Type "-- Content Credentials (C2PA) and AI source labels"
-Enter
-Type "SELECT filename, has_c2pa, source_type, generator"
-Enter
-Type "FROM read_exif('test/data/**/*')"
-Enter
-Type "WHERE has_c2pa OR source_type IS NOT NULL"
-Enter
-Type "ORDER BY 1;"
-Enter
-Sleep 3s
-
-Ctrl+L
-Type "-- Which files declare they were made with AI?"
-Enter
-Type "SELECT filename FROM read_exif('test/data/**/*')"
-Enter
-Type "WHERE source_type ILIKE '%trainedAlgorithmicMedia' ORDER BY 1;"
-Enter
-Sleep 3s
-
-Ctrl+L
-Type "-- Images already stored as BLOBs: image_metadata(blob)"
-Enter
-Type "CREATE TABLE images AS SELECT filename, content FROM read_blob('test/data/*.jpg');"
-Enter
-Sleep 500ms
-Type "SELECT filename, image_metadata(content).device AS device,"
-Enter
-Type "       image_metadata(content).taken_at AS taken_at"
-Enter
-Type "FROM images ORDER BY 1;"
+Type "WHERE device IS NOT NULL ORDER BY 1;"
 Enter
 Sleep 4s
+
+Ctrl+L
+Type "-- 3. Which files declare AI, or carry Content Credentials (C2PA)?"
+Enter
+Type "SELECT filename, has_c2pa, source_type, generator FROM read_exif('test/data/**/*')"
+Enter
+Type "WHERE has_c2pa OR source_type IS NOT NULL ORDER BY 1;"
+Enter
+Sleep 4s
+
+Ctrl+L
+Type "-- 4. Images stored in a Parquet file: image_metadata(blob) reads them in place"
+Enter
+Type "CREATE TABLE photos AS SELECT filename, content FROM read_blob('test/data/*.jp*g');"
+Enter
+Type "COPY photos TO '/tmp/duckroom-demo.parquet' (FORMAT parquet, COMPRESSION snappy);"
+Enter
+Sleep 500ms
+Type "SELECT image_metadata(content).device AS device, count(*) AS images"
+Enter
+Type "FROM read_parquet('/tmp/duckroom-demo.parquet') GROUP BY 1 ORDER BY 2 DESC, 1;"
+Enter
+Sleep 4s
+
+Ctrl+L
+Type "-- 5. read_varint: Parquet page headers store sizes as varints (zigzag, so >> 1)"
+Enter
+Type "SELECT read_varint(content, 7) >> 1 AS page_bytes, read_varint(content, 10) >> 1 AS compressed_bytes"
+Enter
+Type "FROM read_blob('/tmp/duckroom-demo.parquet');"
+Enter
+Sleep 2500ms
+Type "-- The column chunk is that page plus its 18-byte header: 102 + 18 = 120, 61 + 18 = 79"
+Enter
+Type "SELECT total_uncompressed_size, total_compressed_size FROM parquet_metadata('/tmp/duckroom-demo.parquet')"
+Enter
+Type "WHERE path_in_schema = 'filename';"
+Enter
+Sleep 5s
