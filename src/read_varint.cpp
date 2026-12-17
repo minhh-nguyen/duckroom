@@ -1,5 +1,5 @@
 #include "parquet_pages.hpp"
-#include "read_varint.hpp" // chỗ khai báo GetImageMetadataFunction; thêm khai báo hàm mới vào đây
+#include "read_varint.hpp"
 #include "duckdb/common/vector/vector_iterator.hpp"
 #include <cstddef>
 
