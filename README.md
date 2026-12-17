@@ -33,34 +33,34 @@ To build it yourself, see [Development](#development).
 
 `read_exif(pattern)` takes a file path or a glob (`*`, `**`, `~`) and returns one row per file.
 
-| Column              | Type        | Meaning                                                                                                                   |
-| ------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `filename`          | `VARCHAR`   | path of the file, as matched                                                                                              |
-| `size`              | `BIGINT`    | file size in bytes                                                                                                        |
-| `format`            | `VARCHAR`   | `jpeg` or `png`, detected from the first bytes; `NULL` for any other file                                                 |
-| `width`, `height`   | `INTEGER`   | pixels, from the JPEG `SOF` segment or the PNG `IHDR` chunk                                                               |
-| `orientation`       | `INTEGER`   | EXIF `Orientation`, 1 to 8 (1 as stored, 6 turn 90° clockwise, 8 counter-clockwise, 3 turn 180°)                          |
-| `brand`             | `VARCHAR`   | camera maker, EXIF `Make`, e.g. `Apple`                                                                                   |
-| `device`            | `VARCHAR`   | camera model, EXIF `Model`, e.g. `iPhone 11`                                                                              |
-| `lens`              | `VARCHAR`   | EXIF `LensModel`                                                                                                          |
-| `software`          | `VARCHAR`   | the program that wrote the file, EXIF `Software`                                                                          |
-| `taken_at`          | `TIMESTAMP` | `DateTimeOriginal`, else `DateTime`; camera local time as written                                                         |
-| `taken_at_utc`      | `TIMESTAMP` | `taken_at` in UTC, from the offset tag (EXIF 2.31); `NULL` without a valid offset                                         |
-| `latitude`          | `DOUBLE`    | EXIF GPS, decimal degrees (north and east positive); `NULL` without a valid position                                      |
-| `longitude`         | `DOUBLE`    | the same                                                                                                                  |
-| `altitude`          | `DOUBLE`    | meters, below sea level negative                                                                                          |
-| `iso`               | `INTEGER`   | ISO sensitivity                                                                                                           |
-| `f_number`          | `DOUBLE`    | aperture, e.g. `1.8` for f/1.8                                                                                            |
-| `exposure_time`     | `DOUBLE`    | seconds, e.g. `0.004` for 1/250 s                                                                                         |
-| `focal_length`      | `DOUBLE`    | millimeters                                                                                                               |
-| `focal_length_35mm` | `INTEGER`   | the 35 mm film equivalent                                                                                                 |
-| `flash`             | `BOOLEAN`   | whether the flash fired                                                                                                   |
-| `title`             | `VARCHAR`   | XMP `dc:title`, default language                                                                                          |
-| `author`            | `VARCHAR`   | first XMP `dc:creator`                                                                                                    |
-| `keywords`          | `VARCHAR[]` | XMP `dc:subject`, e.g. `[lake, sunset]`                                                                                   |
-| `has_c2pa`          | `BOOLEAN`   | the file carries a C2PA manifest (not verified); `false` for a JPEG or PNG without one; `NULL` for other files            |
-| `source_type`       | `VARCHAR`   | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`                          |
-| `generator`         | `VARCHAR`   | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`                                          |
+| Column              | Type        | Meaning                                                                                                        |
+| ------------------- | ----------- | -------------------------------------------------------------------------------------------------------------- |
+| `filename`          | `VARCHAR`   | path of the file, as matched                                                                                   |
+| `size`              | `BIGINT`    | file size in bytes                                                                                             |
+| `format`            | `VARCHAR`   | `jpeg` or `png`, detected from the first bytes; `NULL` for any other file                                      |
+| `width`, `height`   | `INTEGER`   | pixels, from the JPEG `SOF` segment or the PNG `IHDR` chunk                                                    |
+| `orientation`       | `INTEGER`   | EXIF `Orientation`, 1 to 8 (1 as stored, 6 turn 90° clockwise, 8 counter-clockwise, 3 turn 180°)               |
+| `brand`             | `VARCHAR`   | camera maker, EXIF `Make`, e.g. `Apple`                                                                        |
+| `device`            | `VARCHAR`   | camera model, EXIF `Model`, e.g. `iPhone 11`                                                                   |
+| `lens`              | `VARCHAR`   | EXIF `LensModel`                                                                                               |
+| `software`          | `VARCHAR`   | the program that wrote the file, EXIF `Software`                                                               |
+| `taken_at`          | `TIMESTAMP` | `DateTimeOriginal`, else `DateTime`; camera local time as written                                              |
+| `taken_at_utc`      | `TIMESTAMP` | `taken_at` in UTC, from the offset tag (EXIF 2.31); `NULL` without a valid offset                              |
+| `latitude`          | `DOUBLE`    | EXIF GPS, decimal degrees (north and east positive); `NULL` without a valid position                           |
+| `longitude`         | `DOUBLE`    | the same                                                                                                       |
+| `altitude`          | `DOUBLE`    | meters, below sea level negative                                                                               |
+| `iso`               | `INTEGER`   | ISO sensitivity                                                                                                |
+| `f_number`          | `DOUBLE`    | aperture, e.g. `1.8` for f/1.8                                                                                 |
+| `exposure_time`     | `DOUBLE`    | seconds, e.g. `0.004` for 1/250 s                                                                              |
+| `focal_length`      | `DOUBLE`    | millimeters                                                                                                    |
+| `focal_length_35mm` | `INTEGER`   | the 35 mm film equivalent                                                                                      |
+| `flash`             | `BOOLEAN`   | whether the flash fired                                                                                        |
+| `title`             | `VARCHAR`   | XMP `dc:title`, default language                                                                               |
+| `author`            | `VARCHAR`   | first XMP `dc:creator`                                                                                         |
+| `keywords`          | `VARCHAR[]` | XMP `dc:subject`, e.g. `[lake, sunset]`                                                                        |
+| `has_c2pa`          | `BOOLEAN`   | the file carries a C2PA manifest (not verified); `false` for a JPEG or PNG without one; `NULL` for other files |
+| `source_type`       | `VARCHAR`   | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`               |
+| `generator`         | `VARCHAR`   | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`                               |
 
 A column is `NULL` when the file does not have the field or its value is outside the standard (for example an `orientation` not in 1 to 8).
 
@@ -222,8 +222,6 @@ photos = duckroom.dataset(train)            # (PIL image, label) pairs for a PyT
 
 ![duckroom in Python on the Oxford-IIIT Pet dataset: index() writes the index file, open() and filter() choose the images by size, class name or a SQL condition, drop_duplicates() removes exact copies, sample() picks random images, fetch() reads several images at once, and dataset() gives a PIL image with its label](docs/demo-python.gif)
 
-The package is not on PyPI yet.
-
 ## Limitations
 
 - **Formats:** JPEG and PNG. WebP, HEIC and others give `format = NULL` and `NULL` metadata.
@@ -287,18 +285,18 @@ Temporary test files go to `/tmp/duckroom-unittest`; set `DUCKDB_TEST_TEMP_DIR_R
 
 **Layout**
 
-| Path                         | Contents                                                                                      |
-| ---------------------------- | --------------------------------------------------------------------------------------------- |
-| `src/read_exif.cpp`          | the `read_exif` table function: globbing, threads, output rows                                |
-| `src/image_metadata.cpp`     | the `image_metadata` scalar function                                                          |
-| `src/metadata_columns.cpp`   | the columns both functions return: names, types and SQL values                                |
-| `src/exif_parser.cpp`        | format detection and the walk over JPEG segments and PNG chunks                               |
-| `src/tiff_reader.cpp`        | EXIF tags: camera, lens, time, GPS, exposure, flash                                           |
-| `src/xmp_reader.cpp`         | XMP packets: source type, title, author, keywords                                             |
-| `src/c2pa_reader.cpp`        | C2PA manifests: source type and generator                                                     |
-| `src/duckroom_extension.cpp` | entry point; registers the functions                                                          |
-| `test/sql/`, `test/data/`    | SQL tests and test images                                                                     |
-| `python/`                    | the Python package, its tests and its benchmarks                                              |
+| Path                         | Contents                                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| `src/read_exif.cpp`          | the `read_exif` table function: globbing, threads, output rows                                   |
+| `src/image_metadata.cpp`     | the `image_metadata` scalar function                                                             |
+| `src/metadata_columns.cpp`   | the columns both functions return: names, types and SQL values                                   |
+| `src/exif_parser.cpp`        | format detection and the walk over JPEG segments and PNG chunks                                  |
+| `src/tiff_reader.cpp`        | EXIF tags: camera, lens, time, GPS, exposure, flash                                              |
+| `src/xmp_reader.cpp`         | XMP packets: source type, title, author, keywords                                                |
+| `src/c2pa_reader.cpp`        | C2PA manifests: source type and generator                                                        |
+| `src/duckroom_extension.cpp` | entry point; registers the functions                                                             |
+| `test/sql/`, `test/data/`    | SQL tests and test images                                                                        |
+| `python/`                    | the Python package, its tests                                                                    |
 | `docs/`                      | `demo.tape`, `demo-python.tape` and the GIFs they record; `UPDATING.md` (moving to a new DuckDB) |
 
 ## License
