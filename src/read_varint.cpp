@@ -21,7 +21,7 @@ static void ReadVarintFunction(DataChunk &args, ExpressionState &state, Vector &
 			result.SetValue(row, Value());
 			continue;
 		}
-		size_t offset = static_cast<size_t>(position); // ReadVarint sửa biến này
+		size_t offset = static_cast<size_t>(position);
 		uint64_t value;
 		if (!ReadVarint(reinterpret_cast<const uint8_t *>(bytes.GetData()), bytes.GetSize(), offset, value)) {
 			result.SetValue(row, Value());
