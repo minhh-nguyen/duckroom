@@ -1,9 +1,11 @@
 # AGENTS.md
 
 DuckDB C++ extension `duckroom`: query image metadata (EXIF, XMP, C2PA) from SQL with the table
-function `read_exif(glob)` and the scalar function `image_metadata(blob)`, e.g.
+function `read_exif(glob)` and the scalar functions `image_metadata(blob)` and
+`read_varint(blob, offset)`, e.g.
 `SELECT * FROM read_exif('~/Pictures/**/*.jpg') WHERE device = 'iPhone 15';`
-README.md lists the columns, the source files and the limitations.
+README.md is the entry page; `docs/reference.md` lists the columns and the limitations, and
+`docs/development.md` the build, the tests and the source files.
 
 ## Setup
 
@@ -41,8 +43,12 @@ README.md lists the columns, the source files and the limitations.
   new field there, in `MetadataValues`, and in `ImageMetadata` (`src/include/exif_parser.hpp`).
   `read_exif` uses projection pushdown: `output.data[i]` is column `column_ids[i]`, not column `i`,
   so fill columns through that list.
-- The parsers (`src/exif_parser.cpp`, `tiff_reader.cpp`, `xmp_reader.cpp`, `c2pa_reader.cpp`) work
-  on a byte buffer only and must never read outside it: check every offset against the size.
+- `read_varint(blob, offset)` is a scalar function over a BLOB and a 0-based `BIGINT` offset; it
+  returns `UBIGINT` or `NULL` for an out-of-range offset or invalid varint. `ReadVarint` and
+  `ZigzagDecode` live in `src/parquet_pages.cpp`.
+- The parsers (`src/exif_parser.cpp`, `tiff_reader.cpp`, `xmp_reader.cpp`, `c2pa_reader.cpp`) and
+  the varint helpers work on a byte buffer only and must never read outside it: check every offset
+  against the size.
 - Python: annotate every function signature with types and keep it black-formatted. CI's format
   job installs `black==24.*`.
 - CI uses clang-format 11; a newer local clang-format may produce different diffs.

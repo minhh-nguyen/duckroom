@@ -296,7 +296,9 @@ three official datasets in `run_all.sh`. Then run ImageNet: its columns and clas
 ### 8. C++, only if step 7 asks for it
 
 Add a table function to the extension and call it from `index()`. Check every offset against the
-buffer size. The Python version is the reference.
+buffer size. The Python version is the reference. The first C++ piece is in place: the scalar
+function `read_varint(blob, offset)` and its `ReadVarint` / `ZigzagDecode` helpers in
+`src/parquet_pages.cpp`.
 
 ## Risks
 

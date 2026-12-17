@@ -35,7 +35,17 @@ static void LoadInternal(ExtensionLoader &loader) {
 	    "Returns the metadata of a JPEG or PNG image stored as a BLOB, as a STRUCT with the columns of read_exif.",
 	    "SELECT image_metadata(content).device FROM read_blob('photo.jpg')"));
 	loader.RegisterFunction(std::move(image_metadata));
-	loader.RegisterFunction(GetReadVarintFunction());
+
+	CreateScalarFunctionInfo read_varint(GetReadVarintFunction());
+	FunctionDescription varint_description;
+	varint_description.parameter_names = {"data", "offset"};
+	varint_description.parameter_types = {LogicalType::BLOB, LogicalType::BIGINT};
+	varint_description.description =
+	    "Reads one unsigned varint (LEB128) from a BLOB, starting at a 0-based byte offset; NULL for an "
+	    "out-of-range offset or invalid varint.";
+	varint_description.examples = {"SELECT read_varint('\\xAC\\x02'::BLOB, 0)"};
+	read_varint.descriptions.push_back(std::move(varint_description));
+	loader.RegisterFunction(std::move(read_varint));
 }
 
 void DuckroomExtension::Load(ExtensionLoader &loader) {
