@@ -25,6 +25,8 @@ jobs:
             label: Windows
     env:
       GEN: ninja
+      # The CI checkout has no tags, so the build would name the DuckDB commit instead of v2.0.1.
+      OVERRIDE_GIT_DESCRIBE: v2.0.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,6 +74,8 @@ jobs:
             label: Windows
     env:
       GEN: ninja
+      # The CI checkout has no tags, so the build would name the DuckDB commit instead of v2.0.1.
+      OVERRIDE_GIT_DESCRIBE: v2.0.1
     steps:
       - uses: actions/checkout@v4
         with:
