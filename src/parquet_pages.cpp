@@ -29,6 +29,8 @@ bool ReadVarint(const uint8_t *data, size_t size, size_t &offset, uint64_t &valu
 	// did read 10 byte but still has 1 flag -> false data
 	value = 0;
 	uint64_t shift = 0;
+	// go over 10 byte * BYTE_PART_LENGTH -> false data
+	const uint8_t BYTE_LIMIT = 10 * BYTE_PART_LENGTH;
 	for (;;) {
 		if (offset >= size) {
 			return false;
@@ -46,7 +48,7 @@ bool ReadVarint(const uint8_t *data, size_t size, size_t &offset, uint64_t &valu
 			return true;
 		}
 		shift += BYTE_PART_LENGTH;
-		if (shift >= 70) { // go over 10 byte * BYTE_PART_LENGTH -> false data
+		if (shift >= BYTE_LIMIT) {
 			return false;
 		}
 	}
