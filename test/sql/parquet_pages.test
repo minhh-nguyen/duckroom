@@ -1,0 +1,7 @@
+# name: test/sql/parquet_pages.test
+# description: test read specific byte (image) from parquet file
+# group: [sql]
+
+require duckroom
+
+# TODO: Implement this test

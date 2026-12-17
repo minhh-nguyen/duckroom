@@ -1,7 +1,7 @@
 # duckroom for Python
 
 Report what is in a local parquet image dataset, choose images with SQL or plain Python, and read
-them without decoding the others. This is an early version, and it is not on PyPI yet.
+them without decoding the others.
 
 ## `audit()`
 
@@ -133,8 +133,11 @@ workers, with decoding and a resize to 224x224.
 | Every image in a list, RAM | 1966 (1953–1969)      | 0.34 s          | 0                 |
 
 Median of 3 epochs; preparing and cleaning were timed once. Apple M5, 10 cores, 24 GiB RAM, Python
-3.15.2, `datasets` 5.2.0, DuckDB 2.0.1. The raw numbers are in
-`benchmarks/results/pet-train-in-ram-new/`.
+3.15.2, `datasets` 5.2.0, DuckDB 2.0.1.
+
+**This is one measurement on one machine, and the script that made it is not in this repository.**
+Treat the speeds as a rough guide, not a result you can rerun. Only the last column is easy to check
+yourself: compare the size of the index file with the cache folder that `load_dataset()` writes.
 
 - duckroom is about as fast here, not faster. What it saves is the second copy of the dataset.
 - `load_dataset(streaming=True)` writes no copy either, but it shuffles only roughly and cannot read

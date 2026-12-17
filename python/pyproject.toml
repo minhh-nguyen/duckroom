@@ -4,12 +4,16 @@ build-backend = "hatchling.build"
 
 [project]
 name = "duckroom"
-version = "0.1.1"
+version = "0.2.0"
 description = "Audit and select image training data with SQL, before you decode a single pixel"
 requires-python = ">=3.12"
 # A DuckDB extension loads only into the exact version it was built for: keep this pin in sync with
 # the duckdb submodule.
-dependencies = ["duckdb>=2.0.1", "pyarrow>=16", "pillow>=11.3"]
+dependencies = ["duckdb==2.0.1", "pyarrow>=16", "pillow>=11.3"]
+readme = "README.md"
+authors = [{ name = "Minh Nguyen" }]
+license = "MIT"
+license-files = ["LICENSE"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["duckroom"]
@@ -21,3 +25,10 @@ dev = [
     "numpy",
     "matplotlib",
 ]
+
+[project.urls]
+Homepage = "https://github.com/minhh-nguyen/duckroom"
+
+[tool.hatch.build.targets.sdist]
+include = ["duckroom", "tests", "README.md", "LICENSE", "pyproject.toml"]
+exclude = ["scripts"]

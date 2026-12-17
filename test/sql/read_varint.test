@@ -1,0 +1,108 @@
+# name: test/sql/read_varint.test
+# description: read_varint(data, offset) reads one varint from a BLOB; NULL if the bytes are not a valid varint
+# group: [sql]
+
+require duckroom
+
+# One byte holds 7 bits, so 0 to 127 fit in one byte.
+query I
+SELECT read_varint('\x00'::BLOB, 0)
+----
+0
+
+query I
+SELECT read_varint('\x7F'::BLOB, 0)
+----
+127
+
+# The top bit says another byte follows.
+query I
+SELECT read_varint('\x80\x01'::BLOB, 0)
+----
+128
+
+query I
+SELECT read_varint('\xAC\x02'::BLOB, 0)
+----
+300
+
+# 0 written with a padding byte is still 0.
+query I
+SELECT read_varint('\x80\x00'::BLOB, 0)
+----
+0
+
+# The largest number: 10 bytes, and the last one holds only bit 63.
+query I
+SELECT read_varint('\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x01'::BLOB, 0)
+----
+18446744073709551615
+
+# The offset says where to start; bytes before it are ignored.
+query I
+SELECT read_varint('\x99\xAC\x02'::BLOB, 1)
+----
+300
+
+# Bytes after the varint are ignored.
+query I
+SELECT read_varint('\xAC\x02\xFF'::BLOB, 0)
+----
+300
+
+# Not a valid varint: NULL, and never a read outside the BLOB.
+# A flag says more bytes follow, but the BLOB ends.
+query I
+SELECT read_varint('\xAC'::BLOB, 0)
+----
+NULL
+
+query I
+SELECT read_varint(''::BLOB, 0)
+----
+NULL
+
+# The offset is at the end, or beyond it.
+query I
+SELECT read_varint('\x01'::BLOB, 1)
+----
+NULL
+
+query I
+SELECT read_varint('\x01'::BLOB, 100)
+----
+NULL
+
+# More than 10 bytes cannot be a 64-bit number.
+query I
+SELECT read_varint('\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80\x01'::BLOB, 0)
+----
+NULL
+
+# The 10th byte may only carry bit 63: 0x02 and 0x7F would need bits 64 and above.
+query I
+SELECT read_varint('\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x02'::BLOB, 0)
+----
+NULL
+
+query I
+SELECT read_varint('\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x7F'::BLOB, 0)
+----
+NULL
+
+# NULL in, NULL out.
+query I
+SELECT read_varint(NULL::BLOB, 0)
+----
+NULL
+
+query I
+SELECT read_varint('\x01'::BLOB, NULL)
+----
+NULL
+
+# A negative offset is not a position in the BLOB.
+query I
+SELECT read_varint('\x01'::BLOB, -1)
+----
+NULL
