@@ -17,19 +17,20 @@ void zigzag() {
 
 // used for unsigned numbers
 // moved through each byte buffer and decompress
+// (0xAC & 0x7F) = 44
+// (0x02 & 0x7F) << 7 = 256
+// 44 + 256 = 300
+// Task: decompress
+//
+// parser never reads when goes out of buffer
+// Return false when:
+// offset >= size when parser still needs to read. Buffer has been stop in the middle
+// did read 10 byte but still has 1 flag -> false data
 bool ReadVarint(const uint8_t *data, size_t size, size_t &offset, uint64_t &value) {
-	// (0xAC & 0x7F) = 44
-	// (0x02 & 0x7F) << 7 = 256
-	// 44 + 256 = 300
-	// Task: decompress
-	//
-	// parser never reads when goes out of buffer
-	// Return false when:
-	// offset >= size when parser still needs to read. Buffer has been stop in the middle
-	// did read 10 byte but still has 1 flag -> false data
 	value = 0;
 	uint64_t shift = 0;
 	// go over 10 byte * BYTE_PART_LENGTH -> false data
+	// (uint64 has 64 bit, each byte varint has only 7 bit)
 	const uint8_t BYTE_LIMIT = 10 * BYTE_PART_LENGTH;
 	for (;;) {
 		if (offset >= size) {
@@ -49,6 +50,10 @@ bool ReadVarint(const uint8_t *data, size_t size, size_t &offset, uint64_t &valu
 		}
 		shift += BYTE_PART_LENGTH;
 		if (shift >= BYTE_LIMIT) {
+			return false;
+		}
+		// check 10th byte
+		if (shift == 63 && (byte & 0x7E)) {
 			return false;
 		}
 	}
