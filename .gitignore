@@ -12,7 +12,6 @@ python/uv.lock
 .cache/
 compile_commands.json
 vcpkg/
-.*/
 python/beans/
 python/data/
 .env
