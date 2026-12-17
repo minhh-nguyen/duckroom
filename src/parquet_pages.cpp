@@ -1,18 +1,19 @@
 // Reads the varint at data[offset] and moves offset past it.
 // Returns false when the number runs past size or is longer than 10 bytes.
-#include <cstddef>
-#include <cstdint>
+#include "parquet_pages.hpp"
+
+namespace duckdb {
 
 constexpr uint8_t BYTE_PART_LENGTH = 7;
 
 // used for signed numbers
 // idea: small numbers use less byte, big numbers uses more bytes
-void zigzag() {
-	// e.g., 300 = 100101100 (9 bit)
-	// part 1: 0101100  (= 44)
-	// part 2: 0000010  (= 2)
-	// byte 0: 1 0101100 = 0xAC it has 2nd part -> 1 at the beginning
-	// byte 1: 0 0000010 = 0x02
+// zigzag maps signed to unsigned: 0, -1, 1, -2, 2 -> 0, 1, 2, 3, 4
+// e.g., 3 (0b11) -> (3 >> 1) ^ -(3 & 1) = 1 ^ -1 = -2
+// e.g., 4 (0b100) -> (4 >> 1) ^ -(4 & 1) = 2 ^ 0 = 2
+int64_t ZigzagDecode(uint64_t value) {
+	// -(value & 1) is all ones when value is odd (negative), else all zeros
+	return static_cast<int64_t>(value >> 1) ^ -static_cast<int64_t>(value & 1);
 }
 
 // used for unsigned numbers
@@ -52,9 +53,7 @@ bool ReadVarint(const uint8_t *data, size_t size, size_t &offset, uint64_t &valu
 		if (shift >= BYTE_LIMIT) {
 			return false;
 		}
-		// check 10th byte
-		if (shift == 63 && (byte & 0x7E)) {
-			return false;
-		}
 	}
 }
+
+} // namespace duckdb
