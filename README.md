@@ -12,7 +12,7 @@ SELECT filename, source_type FROM read_exif('~/Downloads/**/*')
 WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 ```
 
-![duckroom in the DuckDB shell: install from the community repository, then queries on the test images for file size, format and dimensions; camera, lens and software; capture settings; time zone and GPS; XMP title, author and keywords; C2PA and AI source labels; and image_metadata on images stored as BLOBs](docs/demo.gif)
+![duckroom in the DuckDB shell on the test images: read_exif lists files with format and size; camera, lens and capture time; AI source labels and C2PA; image_metadata on images stored in a Parquet file; read_varint reading the size of a Parquet page from its header](docs/demo.gif)
 
 > [!NOTE]
 > Early, work-in-progress project. It reads JPEG and PNG files and the fields in the
