@@ -93,5 +93,11 @@ jobs:
       - name: Build duckroom extension and unittest runner
         run: make
 
+      # unittest.exe links MinGW's libstdc++ dynamically; another copy earlier in PATH fails to load (exit 0xC0000139).
+      - name: Use the MinGW runtime that built the tests
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "C:/mingw64/bin" >> "$GITHUB_PATH"
+
       - name: Run duckroom SQLLogicTests
         run: make test
