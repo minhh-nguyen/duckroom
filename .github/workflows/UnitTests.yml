@@ -41,6 +41,19 @@ jobs:
             Windows) choco install ninja -y ;;
           esac
 
+      # The runner's default compiler is MinGW, which builds platform windows_amd64_mingw: DuckDB from pip
+      # and the test runner refuse that extension. Build with MSVC (windows_amd64) like the release pipeline.
+      - name: Use the MSVC compiler
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Select MSVC for CMake
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "CC=cl" >> "$GITHUB_ENV"
+          echo "CXX=cl" >> "$GITHUB_ENV"
+
       - name: Build duckroom extension
         run: make
 
@@ -90,14 +103,21 @@ jobs:
             Windows) choco install ninja -y ;;
           esac
 
-      - name: Build duckroom extension and unittest runner
-        run: make
+      # The runner's default compiler is MinGW, which builds platform windows_amd64_mingw: DuckDB from pip
+      # and the test runner refuse that extension. Build with MSVC (windows_amd64) like the release pipeline.
+      - name: Use the MSVC compiler
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
 
-      # unittest.exe links MinGW's libstdc++ dynamically; another copy earlier in PATH fails to load (exit 0xC0000139).
-      - name: Use the MinGW runtime that built the tests
+      - name: Select MSVC for CMake
         if: runner.os == 'Windows'
         shell: bash
-        run: echo "C:/mingw64/bin" >> "$GITHUB_PATH"
+        run: |
+          echo "CC=cl" >> "$GITHUB_ENV"
+          echo "CXX=cl" >> "$GITHUB_ENV"
+
+      - name: Build duckroom extension and unittest runner
+        run: make
 
       - name: Run duckroom SQLLogicTests
         run: make test
