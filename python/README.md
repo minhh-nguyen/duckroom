@@ -15,7 +15,7 @@ print(photos.sort_by("taken_at").select(["filename", "device", "taken_at"]).to_p
 `read_exif()` takes a file, a folder pattern or a glob, and returns a `pyarrow.Table` with one row
 per file: `filename`, `size` and the metadata columns. It reads only the file headers, so a file
 that is not a JPEG or PNG gets `format = NULL`. The columns are the ones of the SQL function, in
-[docs/reference.md](../docs/reference.md#read_exif).
+[docs/reference.md](https://github.com/minhh-nguyen/duckroom/blob/main/docs/reference.md#read_exif).
 
 - Rows come in no fixed order: sort the table when the order matters.
 - A pattern that matches no file raises `duckdb.IOException`.
@@ -220,7 +220,7 @@ yourself: duckroom writes no files; compare the cache folder that `load_dataset(
 directly with DuckDB. It reports one-time index build time, metadata filtering, one random image,
 a random batch and a random epoch without decoding. If no local dataset is given, it generates a
 small synthetic dataset. It also saves a bar chart of the timings to `--out` (default
-`benchmark.png`). See [benchmark/README.md](benchmark/README.md).
+`benchmark.png`). See [benchmark/README.md](https://github.com/minhh-nguyen/duckroom/blob/main/python/benchmark/README.md).
 
 ```sh
 PYTHONPATH=. DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension \
