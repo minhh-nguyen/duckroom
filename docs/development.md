@@ -71,7 +71,7 @@ feature, and put new test images in `test/data/metadata/` with their source and 
 | `read_varint.test`           | `read_varint`: 1 to 10 byte numbers, the offset, and `NULL` for truncated, too long, overflowing, negative or past-the-end input                  |
 | `parquet_pages.test`         | `read_parquet_image`: plain and Snappy ranges built byte by byte, `NULL`, wrong ranges, corrupt data, file access turned off                      |
 
-The Python package has its own tests; see [python/README.md](../python/README.md#tests).
+The Python package has its own tests; see [python/DEVELOPMENT.md](../python/DEVELOPMENT.md).
 
 ## Checks before a pull request
 

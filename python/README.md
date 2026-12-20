@@ -3,6 +3,70 @@
 Read photo metadata with `read_exif()`. Report what is in a local parquet image dataset, choose
 images with SQL or plain Python, and read them without decoding the others.
 
+## Install
+
+You need Python 3.12 or newer. In a virtual environment:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+pip install duckroom
+```
+
+duckroom also needs its DuckDB extension, installed once per machine:
+
+```sh
+python -c "import duckdb; duckdb.sql('INSTALL duckroom FROM community')"
+```
+
+Check that it works:
+
+```python
+import duckroom
+
+print(duckroom.read_exif("photo.jpg").to_pylist())
+```
+
+### Pre-release from TestPyPI
+
+Until the package is on PyPI, `pip install duckroom` finds nothing. Install it from
+[TestPyPI](https://test.pypi.org/project/duckroom/) instead. Its dependencies (`duckdb`, `pyarrow`,
+`pillow`) come from the real PyPI, so both indexes are given:
+
+```sh
+pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ duckroom
+```
+
+With uv:
+
+```sh
+uv pip install --default-index https://test.pypi.org/simple/ --index https://pypi.org/simple/ --index-strategy unsafe-best-match duckroom
+```
+
+Then do the extension step above as usual. This section goes away after the PyPI release.
+
+Using [uv](https://docs.astral.sh/uv/)? A `uv venv` has no `pip`, so use `uv pip install duckroom` or
+`uv add duckroom`.
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| `pip: command not found` | The environment is not active, or it was made by `uv` | `source .venv/bin/activate`, or use `uv pip install` |
+| `externally-managed-environment` | `pip` belongs to the system Python (Homebrew) | Make a virtual environment first, as above |
+| `No matching distribution found` | Python older than 3.12 | Check `python --version` |
+| `The duckroom extension is not installed` | The extension step was skipped | Run the `INSTALL` command above |
+
+The package pins `duckdb==2.0.1`: an extension loads only into the exact DuckDB version it was built
+for, and `pip` installs that version for you.
+
+The examples below read the Oxford-IIIT Pet dataset. To get the same files:
+
+```sh
+pip install huggingface_hub
+hf download timm/oxford-iiit-pet --repo-type dataset --local-dir pet
+```
+
+This writes `pet/data/train-00000-of-00001.parquet` and `pet/data/test-00000-of-00001.parquet`.
+
 ## `read_exif()`
 
 ```python
@@ -30,7 +94,7 @@ that is not a JPEG or PNG gets `format = NULL`. The columns are the ones of the 
 ```python
 import duckroom
 
-print(duckroom.audit("beans/data", split="train"))
+print(duckroom.audit("pet/data", split="train"))
 ```
 
 The report has one field per line of that output:
@@ -214,45 +278,7 @@ yourself: duckroom writes no files; compare the cache folder that `load_dataset(
   the image at a given position.
 - A dataset larger than the RAM is **not measured yet**.
 
-## Benchmark
+## Development
 
-`benchmark/benchmark.py` compares the in-memory index with querying the original parquet files
-directly with DuckDB. It reports one-time index build time, metadata filtering, one random image,
-a random batch and a random epoch without decoding. If no local dataset is given, it generates a
-small synthetic dataset. It also saves a bar chart of the timings to `--out` (default
-`benchmark.png`). See [benchmark/README.md](https://github.com/minhh-nguyen/duckroom/blob/main/python/benchmark/README.md).
-
-```sh
-PYTHONPATH=. DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension \
-  .venv/bin/python benchmark/benchmark.py
-```
-
-## Setup
-
-duckroom needs DuckDB v2.0.1 and the extension, installed once:
-
-```sql
-INSTALL duckroom FROM community;
-```
-
-## Tests
-
-From this folder, after building the extension (`make` in the repository root):
-
-```sh
-DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension \
-  uv run --no-project --with duckdb==2.0.1 --with pyarrow --with pillow --with pytest \
-  python -m pytest tests -q
-```
-
-One file only, for example the selection tests:
-
-```sh
-DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension \
-  uv run --no-project --with duckdb==2.0.1 --with pytest --with pyarrow --with pillow \
-  python -m pytest tests/test_selection.py -x -q
-```
-
-The test files are `test_audit.py`, `test_cache.py`, `test_dataset.py`, `test_index.py`,
-`test_pages.py`, `test_read_exif.py` and `test_selection.py`.
-Tests that use Pet or CIFAR-10 are skipped when the dataset is not downloaded in `data/`.
+Running the tests and the benchmark needs a local build of the extension. See
+[python/DEVELOPMENT.md](https://github.com/minhh-nguyen/duckroom/blob/main/python/DEVELOPMENT.md).

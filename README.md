@@ -20,12 +20,25 @@ WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 
 ## Install
 
-With DuckDB v2.0.1 (an extension loads only into the exact version it was built for):
+**In SQL.** With DuckDB v2.0.1 (an extension loads only into the exact version it was built for):
 
 ```sql
 INSTALL duckroom FROM community;
 LOAD duckroom;
 ```
+
+**In Python.** Python 3.12 or newer, in a virtual environment. The package needs the same extension,
+installed once:
+
+```sh
+pip install duckroom
+python -c "import duckdb; duckdb.sql('INSTALL duckroom FROM community')"
+```
+
+More steps and fixes for common errors are in [python/README.md](python/README.md#install).
+
+`read_parquet_image` is not in the community release yet; see
+[development.md](docs/development.md) to build it.
 
 ## Functions
 
