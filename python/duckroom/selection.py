@@ -8,7 +8,7 @@ from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
-from typing import cast
+from typing import cast, override
 
 import duckdb
 import pyarrow as pa
@@ -41,6 +41,7 @@ class Selection:
     codecs: tuple[str, ...]  # compression of the images in each original file
     image_sql: str  # SQL expression for the image bytes in an original file
 
+    @override
     def __repr__(self) -> str:
         return f"Selection({len(self.ids)} images)"
 
@@ -100,10 +101,9 @@ class Selection:
         min_height. label is a class name or a class number. Values are compared directly
         with the Arrow columns, never pasted into SQL text.
         """
-        mask: pa.BooleanArray | None = None
+        tests: list[pa.BooleanArray] = []
 
         def add(column: str, operator: str, value: str | int) -> None:
-            nonlocal mask
             data = self.table.column(column).combine_chunks()
             scalar = pa.scalar(value)
             test = (
@@ -111,8 +111,7 @@ class Selection:
                 if operator == "="
                 else pc.greater_equal(data, scalar)
             )
-            test = pc.fill_null(test, False)
-            mask = test if mask is None else pc.and_(mask, test)
+            tests.append(pc.fill_null(test, False))
 
         if split is not None:
             if split not in self.splits:
@@ -133,14 +132,17 @@ class Selection:
             add("format", "=", self.known_value("format", format))
         if device is not None:
             add("device", "=", self.known_value("device", device))
+        if not tests:
+            return self
+        mask = tests[0]
+        for test in tests[1:]:
+            mask = pc.and_(mask, test)
         if len(self.ids) != self.table.num_rows:
             membership = pc.is_in(
                 self.table.column("id").combine_chunks(),
                 value_set=pa.array(self.ids, type=pa.int64()),
             )
-            mask = membership if mask is None else pc.and_(mask, membership)
-        if mask is None:
-            return replace(self, ids=self.ids)
+            mask = pc.and_(mask, membership)
         selected = pc.filter(
             self.table.column("id").combine_chunks(),
             mask,
@@ -210,7 +212,7 @@ class Selection:
             with builtins.open(self.files[number], "rb", buffering=0) as file:
                 for offset, image, row in sorted(reads):
                     length, raw_length, skip, size = (
-                        cast(int, places[name][row].as_py())
+                        places[name][row].as_py()
                         for name in ("read_length", "raw_length", "skip", "size")
                     )
                     _ = file.seek(offset)
