@@ -85,3 +85,32 @@ def test_xmp_keywords_are_a_list() -> None:
 def test_a_pattern_that_matches_nothing_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(duckdb.IOException, match="No files found"):
         _ = duckroom.read_exif(tmp_path / "*.jpg")
+
+
+def test_a_second_call_for_the_same_pattern_uses_the_cache(tmp_path: Path) -> None:
+    photo = tmp_path / "a.jpg"
+    _ = photo.write_bytes(PHOTO)
+    first = duckroom.read_exif(photo)
+    # Change the file on disk; the cached table keeps what the first call read.
+    _ = photo.write_bytes(b"not an image")
+
+    second = duckroom.read_exif(tmp_path / "a.jpg")
+    assert second is first
+    assert second.column("format").to_pylist() == ["jpeg"]
+    assert duckroom.read_exif(str(photo)) is first
+
+
+def test_different_patterns_are_cached_apart(tmp_path: Path) -> None:
+    _ = (tmp_path / "a.jpg").write_bytes(PHOTO)
+    single = duckroom.read_exif(tmp_path / "a.jpg")
+    globbed = duckroom.read_exif(tmp_path / "*.jpg")
+    assert globbed is not single
+    assert (single.num_rows, globbed.num_rows) == (1, 1)
+
+
+def test_a_failed_pattern_is_not_cached(tmp_path: Path) -> None:
+    pattern = tmp_path / "*.jpg"
+    with pytest.raises(duckdb.IOException, match="No files found"):
+        _ = duckroom.read_exif(pattern)
+    _ = (tmp_path / "a.jpg").write_bytes(PHOTO)
+    assert duckroom.read_exif(pattern).num_rows == 1

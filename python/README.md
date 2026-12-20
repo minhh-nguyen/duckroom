@@ -20,6 +20,9 @@ that is not a JPEG or PNG gets `format = NULL`. The columns are the ones of the 
 - Rows come in no fixed order: sort the table when the order matters.
 - A pattern that matches no file raises `duckdb.IOException`.
 - It needs the extension, and opens its own connection like `audit()`.
+- The table is cached per pattern for this process: the first call reads the headers, later
+  calls with the same path or glob return the same table without reading again. Do not change
+  the files while using a cached table; a change is not noticed until the process ends.
 
 ## `audit()`
 
