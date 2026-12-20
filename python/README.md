@@ -1,7 +1,25 @@
 # duckroom for Python
 
-Report what is in a local parquet image dataset, choose images with SQL or plain Python, and read
-them without decoding the others.
+Read photo metadata with `read_exif()`. Report what is in a local parquet image dataset, choose
+images with SQL or plain Python, and read them without decoding the others.
+
+## `read_exif()`
+
+```python
+import duckroom
+
+photos = duckroom.read_exif("~/Pictures/**/*")
+print(photos.sort_by("taken_at").select(["filename", "device", "taken_at"]).to_pylist()[:3])
+```
+
+`read_exif()` takes a file, a folder pattern or a glob, and returns a `pyarrow.Table` with one row
+per file: `filename`, `size` and the metadata columns. It reads only the file headers, so a file
+that is not a JPEG or PNG gets `format = NULL`. The columns are the ones of the SQL function, in
+[docs/reference.md](../docs/reference.md#read_exif).
+
+- Rows come in no fixed order: sort the table when the order matters.
+- A pattern that matches no file raises `duckdb.IOException`.
+- It needs the extension, and opens its own connection like `audit()`.
 
 ## `audit()`
 
@@ -170,5 +188,6 @@ DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension
   python -m pytest tests/test_selection.py -x -q
 ```
 
-The test files are `test_audit.py`, `test_dataset.py`, `test_index.py`, `test_pages.py` and `test_selection.py`.
+The test files are `test_audit.py`, `test_dataset.py`, `test_index.py`, `test_pages.py`,
+`test_read_exif.py` and `test_selection.py`.
 Tests that use Pet or CIFAR-10 are skipped when the dataset is not downloaded in `data/`.

@@ -42,7 +42,7 @@ LOAD duckroom;
 | [docs/reference.md](docs/reference.md)     | every column, NULL rules, example queries, tips for your own photos, limitations             |
 | [docs/provenance.md](docs/provenance.md)   | AI labels and Content Credentials (C2PA): what is read, what is not verified                 |
 | [docs/development.md](docs/development.md) | build, run a local build, tests, checks before a pull request, source layout                 |
-| [python/README.md](python/README.md)       | the Python package: `audit()`, `index()`, `open()`, `dataset()`                              |
+| [python/README.md](python/README.md)       | the Python package: `read_exif()`, `audit()`, `index()`, `open()`, `dataset()`               |
 | [docs/index-plan.md](docs/index-plan.md)   | design of `index()`: how an image is read without its whole Parquet page, and the open steps |
 | [docs/UPDATING.md](docs/UPDATING.md)       | moving to a new DuckDB version                                                               |
 
@@ -67,6 +67,10 @@ photos = duckroom.dataset(train)            # (PIL image, label) pairs for a PyT
 ```
 
 ![duckroom in Python on the Oxford-IIIT Pet dataset: index() writes the index file, open() and filter() choose the images by size, class name or a SQL condition, drop_duplicates() removes exact copies, sample() picks random images, fetch() reads several images at once, and dataset() gives a PIL image with its label](docs/demo-python.gif)
+
+`duckroom.read_exif()` reads the metadata of any folder of photos:
+`duckroom.read_exif("~/Pictures/**/*")` returns a `pyarrow.Table` with one row per file, the same
+columns as the SQL function.
 
 The package is not on PyPI yet. `read_varint` and the helpers in `src/parquet_pages.cpp` are the
 first C++ pieces of the same idea, finding an image's bytes in a Parquet file without decompressing
