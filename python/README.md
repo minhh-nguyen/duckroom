@@ -27,24 +27,6 @@ import duckroom
 print(duckroom.read_exif("photo.jpg").to_pylist())
 ```
 
-### Pre-release from TestPyPI
-
-Until the package is on PyPI, `pip install duckroom` finds nothing. Install it from
-[TestPyPI](https://test.pypi.org/project/duckroom/) instead. Its dependencies (`duckdb`, `pyarrow`,
-`pillow`) come from the real PyPI, so both indexes are given:
-
-```sh
-pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ duckroom
-```
-
-With uv:
-
-```sh
-uv pip install --default-index https://test.pypi.org/simple/ --index https://pypi.org/simple/ --index-strategy unsafe-best-match duckroom
-```
-
-Then do the extension step above as usual. This section goes away after the PyPI release.
-
 Using [uv](https://docs.astral.sh/uv/)? A `uv venv` has no `pip`, so use `uv pip install duckroom` or
 `uv add duckroom`.
 
