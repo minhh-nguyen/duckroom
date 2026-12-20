@@ -4,14 +4,27 @@ build-backend = "hatchling.build"
 
 [project]
 name = "duckroom"
-version = "0.2.0"
-description = "Audit and select image training data with SQL, before you decode a single pixel"
+version = "0.2.1"
+description = "Read photo metadata with SQL, and audit and select images in parquet datasets without decoding them"
 requires-python = ">=3.12"
 # A DuckDB extension loads only into the exact version it was built for: keep this pin in sync with
 # the duckdb submodule.
 dependencies = ["duckdb==2.0.1", "pyarrow>=16", "pillow>=11.3"]
 readme = "README.md"
 authors = [{ name = "Minh Nguyen" }]
+keywords = ["exif", "image", "metadata", "duckdb", "parquet", "dataset", "c2pa", "xmp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Scientific/Engineering :: Image Processing",
+    "Typing :: Typed",
+]
 license = "MIT"
 license-files = ["LICENSE"]
 
@@ -28,6 +41,8 @@ dev = [
 
 [project.urls]
 Homepage = "https://github.com/minhh-nguyen/duckroom"
+Documentation = "https://github.com/minhh-nguyen/duckroom/blob/main/docs/reference.md"
+Issues = "https://github.com/minhh-nguyen/duckroom/issues"
 
 [tool.hatch.build.targets.sdist]
 include = ["duckroom", "tests", "README.md", "LICENSE", "pyproject.toml"]
