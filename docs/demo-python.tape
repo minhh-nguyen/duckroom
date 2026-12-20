@@ -15,7 +15,7 @@ Set Theme "Catppuccin Mocha"
 Hide
 Type "unset AI_AGENT; export PS1='$ '; cd python; export PYTHON_BASIC_REPL=1 PYTHONPATH=$PWD DUCKROOM_EXTENSION=$PWD/../build/release/extension/duckroom/duckroom.duckdb_extension"
 Enter
-# The index is written in a scratch folder, and pet/data is the dataset (both splits).
+# The index is built in memory, and pet/data is the dataset (both splits).
 Type "D=$(mktemp -d); mkdir $D/pet; ln -s $PWD/data/timm_oxford-iiit-pet $D/pet/data; cd $D; clear"
 Enter
 Type "uv run --no-project --with duckdb==2.0.1 --with pyarrow --with pillow python -q -c 'import duckroom' && clear"
@@ -29,14 +29,11 @@ Show
 Type "import duckroom"
 Enter
 Sleep 3s
-Type "# Once: one small file with one row per image. The original files are only read."
+Type "# One scan: an in-memory index with one row per image. The original files are only read."
 Enter
-Type 'duckroom.index("pet/data", out="pet.index.parquet")'
+Type 'images = duckroom.index("pet/data")'
 Enter
 Sleep 5s
-Type 'images = duckroom.open("pet.index.parquet")'
-Enter
-Sleep 2s
 Type "images"
 Enter
 Sleep 1s

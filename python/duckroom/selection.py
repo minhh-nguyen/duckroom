@@ -1,38 +1,37 @@
-"""Open an index and choose images from it with plain Python."""
+"""Choose images from an in-memory index with plain Python."""
 
 from __future__ import annotations
 
 import builtins
-import json
-import os
 import random
 from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
-from pathlib import Path
 from typing import cast
 
 import duckdb
 import pyarrow as pa
+import pyarrow.compute as pc
 
-from duckroom.index import INDEX_VERSION, file_record
 from duckroom.pages import read_image
-from duckroom.source import INDEX_KEY, quote
+from duckroom.source import quote
 
-# Rows of the index whose id is in the selection: the first "?" is the index path.
+# Name of the registered Arrow table when a query runs on the in-memory index.
+INDEX_TABLE = "duckroom_index"
+# Rows of the index whose id is in the selection: the only parameter is the list of ids.
 IN_SELECTION = "id IN (SELECT unnest(?::BIGINT[]))"
 
 
 @dataclass(frozen=True, repr=False)
 class Selection:
-    """The images of an index that are left after some filters.
+    """The images of an in-memory index that are left after some filters.
 
-    It keeps paths, numbers and strings, never a DuckDB connection, so it can be
-    pickled and sent to the workers of a DataLoader.
+    It keeps paths, numbers, strings and the Arrow table of the index, never a DuckDB
+    connection, so it can be pickled and sent to the workers of a DataLoader.
     """
 
-    path: Path  # the index file
+    table: pa.Table  # full index, one row per image, sorted by id
     ids: tuple[int, ...]  # ids in the original dataset, sorted
     label_column: str | None  # name of the label column in the index
     classes: tuple[str, ...] | None  # class names, in the order of the integer labels
@@ -43,7 +42,7 @@ class Selection:
     image_sql: str  # SQL expression for the image bytes in an original file
 
     def __repr__(self) -> str:
-        return f"Selection({len(self.ids)} images of {self.path.name!r})"
+        return f"Selection({len(self.ids)} images)"
 
     def __len__(self) -> int:
         return len(self.ids)
@@ -61,7 +60,7 @@ class Selection:
         if self.label_column is None:
             raise ValueError("This index has no label column")
         rows = self.query(
-            f"SELECT {quote(self.label_column)} FROM read_parquet(?) "
+            f"SELECT {quote(self.label_column)} FROM {INDEX_TABLE} "
             + f"WHERE {IN_SELECTION} ORDER BY id",
             [],
         )
@@ -74,15 +73,11 @@ class Selection:
         Read from the index once, then kept on this selection. A NULL read_offset means that
         the image can only be read with its whole page.
         """
-        con = duckdb.connect()
-        try:
-            table = con.sql(
-                "SELECT read_offset, read_length, raw_length, skip, size "
-                + f"FROM read_parquet(?) WHERE {IN_SELECTION} ORDER BY id",
-                params=[str(self.path), list(self.ids)],
-            ).to_arrow_table()
-        finally:
-            con.close()
+        table = self.query_arrow(
+            "SELECT read_offset, read_length, raw_length, skip, size "
+            + f"FROM {INDEX_TABLE} WHERE {IN_SELECTION} ORDER BY id",
+            [list(self.ids)],
+        )
         return {
             name: cast(pa.Int64Array, table.column(name).combine_chunks())
             for name in table.column_names
@@ -102,15 +97,22 @@ class Selection:
         """Return a new Selection of the images that meet every given condition.
 
         An image whose width or height could not be read does not pass min_width or
-        min_height. label is a class name or a class number. Values go to DuckDB as
-        parameters, never into the SQL text.
+        min_height. label is a class name or a class number. Values are compared directly
+        with the Arrow columns, never pasted into SQL text.
         """
-        conditions: list[str] = []
-        params: list[object] = []
+        mask: pa.BooleanArray | None = None
 
-        def add(column: str, operator: str, value: object) -> None:
-            conditions.append(f"{quote(column)} {operator} ?")
-            params.append(value)
+        def add(column: str, operator: str, value: str | int) -> None:
+            nonlocal mask
+            data = self.table.column(column).combine_chunks()
+            scalar = pa.scalar(value)
+            test = (
+                pc.equal(data, scalar)
+                if operator == "="
+                else pc.greater_equal(data, scalar)
+            )
+            test = pc.fill_null(test, False)
+            mask = test if mask is None else pc.and_(mask, test)
 
         if split is not None:
             if split not in self.splits:
@@ -131,7 +133,19 @@ class Selection:
             add("format", "=", self.known_value("format", format))
         if device is not None:
             add("device", "=", self.known_value("device", device))
-        return self.narrow(conditions, params)
+        if len(self.ids) != self.table.num_rows:
+            membership = pc.is_in(
+                self.table.column("id").combine_chunks(),
+                value_set=pa.array(self.ids, type=pa.int64()),
+            )
+            mask = membership if mask is None else pc.and_(mask, membership)
+        if mask is None:
+            return replace(self, ids=self.ids)
+        selected = pc.filter(
+            self.table.column("id").combine_chunks(),
+            mask,
+        )
+        return replace(self, ids=tuple(cast(list[int], selected.to_pylist())))
 
     def where(self, condition: str) -> Selection:
         """Keep the images for which a SQL condition on the index columns is true.
@@ -145,7 +159,7 @@ class Selection:
         """Keep the first of several images with the same md5. An image without md5 stays."""
         rows = self.query(
             "SELECT id FROM (SELECT id, md5, row_number() OVER (PARTITION BY md5 "
-            + f"ORDER BY id) AS n FROM read_parquet(?) WHERE {IN_SELECTION}) "
+            + f"ORDER BY id) AS n FROM {INDEX_TABLE} WHERE {IN_SELECTION}) "
             + "WHERE n = 1 OR md5 IS NULL ORDER BY id",
             [],
         )
@@ -204,7 +218,7 @@ class Selection:
                     if len(data) != length:
                         raise ValueError(
                             f"{self.files[number]!r} ends inside image {image}; "
-                            + "write the index again"
+                            + "the original file changed, create the index again"
                         )
                     found[image] = read_image(
                         data, self.codecs[number], raw_length, skip, size
@@ -276,7 +290,7 @@ class Selection:
     def known_value(self, column: str, value: str | int) -> str | int:
         """Return value if the index has it in this column, else raise and list the valid ones."""
         rows = self.query_index(
-            f"SELECT DISTINCT {quote(column)} FROM read_parquet(?) "
+            f"SELECT DISTINCT {quote(column)} FROM {INDEX_TABLE} "
             + f"WHERE {quote(column)} IS NOT NULL ORDER BY 1"
         )
         valid = [cast(str | int, row[0]) for row in rows]
@@ -288,23 +302,32 @@ class Selection:
         """Return the selection of the images that also meet every condition."""
         where = " AND ".join([IN_SELECTION, *conditions])
         rows = self.query(
-            f"SELECT id FROM read_parquet(?) WHERE {where} ORDER BY id", params
+            f"SELECT id FROM {INDEX_TABLE} WHERE {where} ORDER BY id", params
         )
         return replace(self, ids=first_column(rows))
 
     def query(self, sql: str, params: list[object]) -> list[tuple[object, ...]]:
-        """Run sql on the index. Its first two parameters are the index path and the ids."""
-        return self.run(sql, [str(self.path), list(self.ids), *params])
+        """Run sql on the index. Its first parameter is the list of ids."""
+        return self.run(sql, [list(self.ids), *params])
 
     def query_index(self, sql: str) -> list[tuple[object, ...]]:
-        """Run sql on the whole index, whatever the selection. Its one parameter is the path."""
-        return self.run(sql, [str(self.path)])
+        """Run sql on the whole index, whatever the selection."""
+        return self.run(sql, [])
 
-    @staticmethod
-    def run(sql: str, params: list[object]) -> list[tuple[object, ...]]:
+    def query_arrow(self, sql: str, params: list[object]) -> pa.Table:
+        """Run sql on the index and return an Arrow table."""
+        con = duckdb.connect()
+        try:
+            _ = con.register(INDEX_TABLE, self.table)
+            return cast(pa.Table, con.sql(sql, params=params).to_arrow_table())
+        finally:
+            con.close()
+
+    def run(self, sql: str, params: list[object]) -> list[tuple[object, ...]]:
         """Run sql on a connection that lives only for this call."""
         con = duckdb.connect()
         try:
+            _ = con.register(INDEX_TABLE, self.table)
             return con.execute(sql, params).fetchall()
         finally:
             con.close()
@@ -313,94 +336,3 @@ class Selection:
 def first_column(rows: list[tuple[object, ...]]) -> tuple[int, ...]:
     """Return the first value of every row, the ids a query selected."""
     return tuple(cast(int, row[0]) for row in rows)
-
-
-def open(path: str | os.PathLike[str]) -> Selection:
-    """Open an index written by index() and select all of its images.
-
-    Stops with an error if the file is not an index, has another version, or if an
-    original file is missing or changed since the index was written.
-    """
-    index_path = Path(os.path.abspath(os.fspath(path)))
-    if not index_path.is_file():
-        raise FileNotFoundError(f"No index file at {str(index_path)!r}")
-    con = duckdb.connect()
-    try:
-        found = con.execute(
-            "SELECT decode(value) FROM parquet_kv_metadata(?) WHERE decode(key) = ?",
-            [str(index_path), INDEX_KEY],
-        ).fetchall()
-        if not found:
-            raise ValueError(
-                f"{str(index_path)!r} is not an index written by duckroom.index()"
-            )
-        text = str(found[0][0])  # pyright: ignore[reportAny]
-        try:
-            record = cast(dict[str, object], json.loads(text))
-        except json.JSONDecodeError as error:
-            raise damaged(index_path) from error
-        if not isinstance(record, dict):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise damaged(index_path)
-        if record.get("version") != INDEX_VERSION:
-            raise ValueError(
-                f"The index has version {record.get('version')!r}; this duckroom reads "
-                + f"version {INDEX_VERSION}. Write the index again"
-            )
-        try:
-            records = cast(list[dict[str, object]], record["files"])
-            check_files(index_path.parent, records)
-            selection_fields = (
-                cast(str | None, record["label"]),
-                cast(list[str] | None, record["classes"]),
-                cast(str, record["image"]),
-                tuple(cast(int, r["base"]) for r in records),
-                tuple(str(r["codec"]) for r in records),
-            )
-        except (KeyError, TypeError) as error:
-            raise damaged(index_path) from error
-        ids = con.execute(
-            "SELECT id FROM read_parquet(?) ORDER BY id", [str(index_path)]
-        ).fetchall()
-        splits = con.execute(
-            "SELECT DISTINCT split FROM read_parquet(?) ORDER BY split",
-            [str(index_path)],
-        ).fetchall()
-    finally:
-        con.close()
-    label, classes, image_sql, bases, codecs = selection_fields
-    return Selection(
-        index_path,
-        tuple(int(row[0]) for row in ids),  # pyright: ignore[reportAny]
-        label,
-        None if classes is None else tuple(classes),
-        tuple(str(row[0]) for row in splits),  # pyright: ignore[reportAny]
-        tuple(os.path.normpath(index_path.parent / str(r["path"])) for r in records),
-        bases,
-        codecs,
-        image_sql,
-    )
-
-
-def damaged(index_path: Path) -> ValueError:
-    """Return the error for an index whose record is not what index() writes."""
-    return ValueError(
-        f"The record inside {str(index_path)!r} is damaged or incomplete; write the index again"
-    )
-
-
-def check_files(folder: Path, records: list[dict[str, object]]) -> None:
-    """Raise if an original file named by the index is missing or no longer the same."""
-    for record in records:
-        relative = str(record["path"])
-        file = os.path.normpath(folder / relative)
-        if not os.path.isfile(file):
-            raise ValueError(f"The original file {relative!r} is missing: {file!r}")
-        now = file_record(file, folder)
-        if (now["size"], now["footer_sha256"]) != (
-            record["size"],
-            record["footer_sha256"],
-        ):
-            raise ValueError(
-                f"The original file {relative!r} changed after the index was written; "
-                + "write the index again"
-            )

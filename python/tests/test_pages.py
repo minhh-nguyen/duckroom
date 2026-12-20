@@ -19,7 +19,6 @@ from duckroom.pages import (
     read_image,
 )
 from duckroom.selection import Selection
-from duckroom.selection import open as open_index
 
 # Sizes around a 64 KiB fragment; text that repeats, so Snappy writes copies, and random bytes.
 Compression = Literal["snappy", "none", "zstd", "gzip", "lz4"]
@@ -39,7 +38,7 @@ def select(
     nullable: bool = True,
     dictionary: bool = False,
 ) -> Selection:
-    """Write IMAGES to a file with two row groups, and open its index."""
+    """Write IMAGES to a file with two row groups, and build its index."""
     images = IMAGES if nullable else [image for image in IMAGES if image is not None]
     schema = pa.schema([pa.field("image", pa.binary(), nullable=nullable)])
     table = pa.table({"image": pa.array(images, pa.binary())}, schema=schema)
@@ -51,7 +50,7 @@ def select(
         use_dictionary=dictionary,
         row_group_size=9,
     )
-    return open_index(index(file, out=folder / "idx" / "index.parquet"))
+    return index(file)
 
 
 def no_duckdb(*_: object) -> dict[int, bytes]:
@@ -92,7 +91,7 @@ def test_one_fetch_mixes_both_ways_and_keeps_the_order(tmp_path: Path) -> None:
         rows = pa.array([b"%s %d" % (name.encode(), i) for i in range(3)], pa.binary())
         table = pa.table({"image": rows})
         pq.write_table(table, tmp_path / f"{name}.parquet", compression=compression)
-    selection = open_index(index(tmp_path, out=tmp_path / "idx" / "index.parquet"))
+    selection = index(tmp_path)
     assert selection.fetch([4, 0, 5, 2, 4]) == [b"b 1", b"a 0", b"b 2", b"a 2", b"b 1"]
 
 
@@ -106,7 +105,7 @@ def test_page_version_2_is_read_through_duckdb(tmp_path: Path) -> None:
     file = tmp_path / "train.parquet"
     table = pa.table({"image": pa.array([b"one", b"two"], pa.binary())})
     pq.write_table(table, file, data_page_version="2.0", use_dictionary=False)
-    selection = open_index(index(file, out=tmp_path / "index.parquet"))
+    selection = index(file)
     assert selection.places["read_offset"].null_count == 2
     assert selection.fetch([1, 0]) == [b"two", b"one"]
 
@@ -124,9 +123,9 @@ def test_a_fragment_that_needs_an_earlier_one_is_refused() -> None:
 def test_the_places_are_in_the_index_for_sql(tmp_path: Path) -> None:
     selection = select(tmp_path, "snappy")
     con = duckdb.connect()
+    _ = con.register("idx", selection.table)
     rows = con.execute(
-        "SELECT count(*), count(read_offset) FROM read_parquet(?)",
-        [str(selection.path)],
+        "SELECT count(*), count(read_offset) FROM idx",
     ).fetchall()
     # Only the NULL image has no place.
     assert rows == [(len(IMAGES), len(IMAGES) - 1)]

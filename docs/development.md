@@ -99,5 +99,5 @@ byte buffer only and must never read outside it: check every offset against the 
 | `src/c2pa_reader.cpp`        | C2PA manifests: source type and generator                                                                                      |
 | `src/duckroom_extension.cpp` | entry point; registers the functions                                                                                           |
 | `test/sql/`, `test/data/`    | SQL tests and test images                                                                                                      |
-| `python/`                    | the Python package, its tests                                                                                                  |
+| `python/`                    | the Python package, its tests and benchmark                                                                                    |
 | `docs/`                      | these pages; `demo.tape`, `demo-python.tape` and the GIFs they record; `UPDATING.md` (moving to a new DuckDB); `index-plan.md` |

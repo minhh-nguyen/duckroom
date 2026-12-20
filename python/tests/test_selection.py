@@ -8,7 +8,6 @@ import pytest
 from duckroom.connection import connect
 from duckroom.index import index
 from duckroom.selection import Selection
-from duckroom.selection import open as open_index
 from tests.conftest import OTHER, PHOTO, write
 
 PET = (
@@ -20,40 +19,38 @@ CIFAR10 = (
 
 
 @pytest.fixture
-def images(tmp_path: Path) -> Path:
+def images(tmp_path: Path) -> Selection:
     """An index of two splits: PHOTO is 16 px wide, OTHER 12 px, junk has no width."""
     write(tmp_path / "train.parquet", [(PHOTO, 0), (OTHER, 1), (b"junk", 0)])
     write(tmp_path / "test.parquet", [(PHOTO, 1)])
-    return index(tmp_path, out=tmp_path / "out" / "index.parquet", classes=["a", "b"])
+    return index(tmp_path, classes=["a", "b"])
 
 
-def test_open_selects_every_image(images: Path) -> None:
-    selection = open_index(images)
-    assert len(selection) == 4
-    assert selection.ids == (0, 1, 2, 3)
+def test_index_selects_every_image(images: Selection) -> None:
+    assert len(images) == 4
+    assert images.ids == (0, 1, 2, 3)
 
 
-def test_split_and_min_width(images: Path) -> None:
-    selection = open_index(images)
+def test_split_and_min_width(images: Selection) -> None:
     # Files sort as test, train: the test image is id 0, train has ids 1, 2, 3.
-    assert selection.filter(split="test").ids == (0,)
-    assert selection.filter(split="train", min_width=13).ids == (1,)
+    assert images.filter(split="test").ids == (0,)
+    assert images.filter(split="train", min_width=13).ids == (1,)
 
 
-def test_an_image_without_a_width_does_not_pass_min_width(images: Path) -> None:
-    assert open_index(images).filter(min_width=1).ids == (0, 1, 2)
+def test_an_image_without_a_width_does_not_pass_min_width(images: Selection) -> None:
+    assert images.filter(min_width=1).ids == (0, 1, 2)
 
 
-def test_two_filters_equal_one_and_the_original_is_unchanged(images: Path) -> None:
-    selection = open_index(images)
-    chained = selection.filter(split="train").filter(min_width=13)
-    assert chained.ids == selection.filter(split="train", min_width=13).ids
-    assert selection.ids == (0, 1, 2, 3)
+def test_two_filters_equal_one_and_the_original_is_unchanged(
+    images: Selection,
+) -> None:
+    chained = images.filter(split="train").filter(min_width=13)
+    assert chained.ids == images.filter(split="train", min_width=13).ids
+    assert images.ids == (0, 1, 2, 3)
 
 
-def test_label_by_name_and_by_number(images: Path) -> None:
-    selection = open_index(images)
-    assert selection.filter(label="b").ids == selection.filter(label=1).ids == (0, 2)
+def test_label_by_name_and_by_number(images: Selection) -> None:
+    assert images.filter(label="b").ids == images.filter(label=1).ids == (0, 2)
 
 
 @pytest.mark.parametrize(
@@ -65,79 +62,24 @@ def test_label_by_name_and_by_number(images: Path) -> None:
     ],
 )
 def test_a_wrong_value_is_an_error_that_lists_the_valid_ones(
-    images: Path, label: str | int | None, split: str | None, message: str
+    images: Selection, label: str | int | None, split: str | None, message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        _ = open_index(images).filter(label=label, split=split)
+        _ = images.filter(label=label, split=split)
 
 
-def test_a_changed_original_file_is_an_error(images: Path) -> None:
-    write(images.parent.parent / "train.parquet", [(OTHER, 0)])
-    with pytest.raises(ValueError, match="changed"):
-        _ = open_index(images)
-
-
-def test_a_missing_original_file_is_an_error(images: Path) -> None:
-    (images.parent.parent / "train.parquet").unlink()
-    with pytest.raises(ValueError, match="missing"):
-        _ = open_index(images)
-
-
-def test_a_file_that_is_not_an_index_is_an_error(tmp_path: Path) -> None:
-    write(tmp_path / "train.parquet", [(PHOTO, 0)])
-    with pytest.raises(ValueError, match="not an index"):
-        _ = open_index(tmp_path / "train.parquet")
-
-
-def test_another_version_is_an_error(images: Path, tmp_path: Path) -> None:
-    other = tmp_path / "other.parquet"
-    con = duckdb.connect()
-    _ = con.execute(
-        f"COPY (SELECT * FROM read_parquet('{images}')) TO '{other}' "
-        + "(FORMAT parquet, KV_METADATA {'duckroom_index': "
-        + """'{"version": 99, "files": []}'})"""
-    )
-    with pytest.raises(ValueError, match="version"):
-        _ = open_index(other)
-
-
-@pytest.mark.parametrize(
-    "record",
-    [
-        '{"version": 3}',
-        '{"version": 3, "files": [{}]}',
-        "not json",
-        "[]",
-        "null",
-        '"x"',
-    ],
-)
-def test_a_damaged_record_is_an_error(
-    images: Path, tmp_path: Path, record: str
-) -> None:
-    other = tmp_path / "other.parquet"
-    con = duckdb.connect()
-    _ = con.execute(
-        f"COPY (SELECT * FROM read_parquet('{images}')) TO '{other}' "
-        + f"(FORMAT parquet, KV_METADATA {{'duckroom_index': '{record}'}})"
-    )
-    with pytest.raises(ValueError, match="damaged"):
-        _ = open_index(other)
-
-
-def test_a_selection_survives_pickle(images: Path) -> None:
-    train = open_index(images).filter(split="train", min_width=1)
+def test_a_selection_survives_pickle(images: Selection) -> None:
+    train = images.filter(split="train", min_width=1)
     data = pickle.dumps(train)
     restored = cast(Selection, pickle.loads(data))
     assert restored.ids == train.ids
+    assert restored[1] == OTHER
 
 
-def test_pet_split_and_min_width_match_the_sql_written_by_hand(tmp_path: Path) -> None:
+def test_pet_split_and_min_width_match_the_sql_written_by_hand() -> None:
     if not PET.exists():
         pytest.skip(f"{PET} is not downloaded")
-    train = open_index(index(PET, out=tmp_path / "pet.parquet")).filter(
-        split="train", min_width=256
-    )
+    train = index(PET).filter(split="train", min_width=256)
     con = connect()
     expected = con.execute(
         "SELECT file_row_number FROM read_parquet(?, file_row_number = true) "
@@ -148,71 +90,69 @@ def test_pet_split_and_min_width_match_the_sql_written_by_hand(tmp_path: Path) -
     assert train.ids == hand_written
 
 
-def test_labels_follow_the_ids(images: Path) -> None:
-    selection = open_index(images)
-    assert selection.labels == [1, 0, 1, 0]
-    assert selection.filter(split="train").labels == [0, 1, 0]
+def test_labels_follow_the_ids(images: Selection) -> None:
+    assert images.labels == [1, 0, 1, 0]
+    assert images.filter(split="train").labels == [0, 1, 0]
 
 
-def test_an_image_is_read_by_its_position_in_the_selection(images: Path) -> None:
-    selection = open_index(images)
-    assert [selection[i] for i in range(4)] == [PHOTO, PHOTO, OTHER, b"junk"]
-    assert selection[-1] == b"junk"
-    assert selection.filter(split="train")[1] == OTHER
+def test_an_image_is_read_by_its_position_in_the_selection(
+    images: Selection,
+) -> None:
+    assert [images[i] for i in range(4)] == [PHOTO, PHOTO, OTHER, b"junk"]
+    assert images[-1] == b"junk"
+    assert images.filter(split="train")[1] == OTHER
     with pytest.raises(IndexError):
-        _ = selection[4]
+        _ = images[4]
 
 
-def test_fetch_keeps_the_order_asked_for(images: Path) -> None:
-    assert open_index(images).fetch([2, 0, 2]) == [OTHER, PHOTO, OTHER]
+def test_fetch_keeps_the_order_asked_for(images: Selection) -> None:
+    assert images.fetch([2, 0, 2]) == [OTHER, PHOTO, OTHER]
 
 
 def test_a_null_image_is_an_error(tmp_path: Path) -> None:
     write(tmp_path / "train.parquet", [(None, 0), (PHOTO, 1)])
-    selection = open_index(index(tmp_path, out=tmp_path / "idx" / "index.parquet"))
+    selection = index(tmp_path)
     assert selection[1] == PHOTO
     with pytest.raises(ValueError, match="NULL"):
         _ = selection[0]
 
 
-def test_drop_duplicates_keeps_the_first_of_equal_images(images: Path) -> None:
+def test_drop_duplicates_keeps_the_first_of_equal_images(images: Selection) -> None:
     # PHOTO is id 0 (test) and id 1 (train); the first stays.
-    assert open_index(images).drop_duplicates().ids == (0, 2, 3)
+    assert images.drop_duplicates().ids == (0, 2, 3)
 
 
-def test_sample_is_repeatable_sorted_and_a_subset(images: Path) -> None:
-    selection = open_index(images)
-    first = selection.sample(2, seed=1)
-    assert first.ids == selection.sample(2, seed=1).ids
+def test_sample_is_repeatable_sorted_and_a_subset(images: Selection) -> None:
+    first = images.sample(2, seed=1)
+    assert first.ids == images.sample(2, seed=1).ids
     assert len(first) == 2
     assert list(first.ids) == sorted(first.ids)
-    assert set(first.ids) <= set(selection.ids)
+    assert set(first.ids) <= set(images.ids)
     with pytest.raises(ValueError, match="Cannot sample"):
-        _ = selection.sample(5)
+        _ = images.sample(5)
 
 
-def test_where_takes_a_sql_condition(images: Path) -> None:
-    selection = open_index(images)
-    assert selection.where("width > 13").ids == (0, 1)
-    assert selection.ids == (0, 1, 2, 3)
+def test_where_takes_a_sql_condition(images: Selection) -> None:
+    assert images.where("width > 13").ids == (0, 1)
+    assert images.ids == (0, 1, 2, 3)
 
 
-def test_the_package_exports_index_and_open() -> None:
+def test_the_package_exports_index() -> None:
     import duckroom
 
     assert duckroom.index is index
-    assert duckroom.open is open_index
+    assert not hasattr(duckroom, "open")
 
 
 @pytest.mark.parametrize(
     ("source", "column"), [(PET, "image"), (CIFAR10, "img")], ids=["pet", "cifar10"]
 )
 def test_real_dataset_fetch_returns_the_original_bytes(
-    tmp_path: Path, source: Path, column: str
+    source: Path, column: str
 ) -> None:
     if not source.exists():
         pytest.skip(f"{source} is not downloaded")
-    selection = open_index(index(source, out=tmp_path / "index.parquet"))
+    selection = index(source)
     positions = [7, 0, 100]
     con = duckdb.connect()
     expected = {
@@ -227,8 +167,8 @@ def test_real_dataset_fetch_returns_the_original_bytes(
     assert selection.fetch(positions) == [expected[p] for p in positions]
 
 
-def test_repr_does_not_print_every_id(images: Path) -> None:
-    assert repr(open_index(images)) == "Selection(4 images of 'index.parquet')"
+def test_repr_does_not_print_every_id(images: Selection) -> None:
+    assert repr(images) == "Selection(4 images)"
 
 
 @pytest.mark.parametrize(
@@ -236,14 +176,14 @@ def test_repr_does_not_print_every_id(images: Path) -> None:
     [("nope", None, "format"), (None, "nope", "device")],
 )
 def test_an_unknown_format_or_device_is_an_error_that_lists_the_valid_ones(
-    images: Path, format: str | None, device: str | None, column: str
+    images: Selection, format: str | None, device: str | None, column: str
 ) -> None:
     with pytest.raises(ValueError, match=f"No {column} 'nope'; the values are"):
-        _ = open_index(images).filter(format=format, device=device)
+        _ = images.filter(format=format, device=device)
 
 
-def test_a_known_format_keeps_the_images_of_that_format(images: Path) -> None:
-    assert open_index(images).filter(format="jpeg").ids == (0, 1, 2)
+def test_a_known_format_keeps_the_images_of_that_format(images: Selection) -> None:
+    assert images.filter(format="jpeg").ids == (0, 1, 2)
 
 
 def test_a_text_label_column_filters_by_its_values(tmp_path: Path) -> None:
@@ -254,7 +194,7 @@ def test_a_text_label_column_filters_by_its_values(tmp_path: Path) -> None:
         + f"TO '{tmp_path / 'train.parquet'}' (FORMAT parquet)",
         [PHOTO, OTHER],
     )
-    selection = open_index(index(tmp_path, out=tmp_path / "idx" / "index.parquet"))
+    selection = index(tmp_path)
     assert selection.filter(label="dog").ids == (1,)
     with pytest.raises(
         ValueError, match=r"No label 'fox'; the values are \['cat', 'dog'\]"

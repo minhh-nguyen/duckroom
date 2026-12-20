@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 
 import duckdb
@@ -13,27 +12,26 @@ def test_ids_run_over_every_file_and_match_the_images(tmp_path: Path) -> None:
     second = tmp_path / "train-00001-of-00002.parquet"
     write(first, [(PHOTO, 0), (OTHER, 1)])
     write(second, [(OTHER, 2)])
-    out = tmp_path / "index.parquet"
 
-    _ = index(tmp_path, out=out)
+    selection = index(tmp_path)
 
-    con = duckdb.connect()
-    rows = con.execute(
-        f"SELECT id, file, label, md5, size FROM read_parquet('{out}') ORDER BY id"
-    ).fetchall()
-    assert [row[0] for row in rows] == [0, 1, 2]
-    assert [row[1] for row in rows] == [0, 0, 1]
-    assert [row[2] for row in rows] == [0, 1, 2]
+    table = selection.table
+    assert table.column("id").to_pylist() == [0, 1, 2]
+    assert table.column("file").to_pylist() == [0, 0, 1]
+    assert table.column("label").to_pylist() == [0, 1, 2]
     # The index keeps a checksum of each image, not the image itself.
+    con = duckdb.connect()
+    _ = con.register("idx", table)
     expected = con.execute(
         "SELECT md5(image.bytes), octet_length(image.bytes) FROM read_parquet(?) "
         + "ORDER BY file_row_number",
         [str(first)],
     ).fetchall()
-    assert [(row[3], row[4]) for row in rows[:2]] == expected
-    assert con.execute(f"SELECT count(*) FROM read_parquet('{out}')").fetchall() == [
-        (3,)
-    ]
+    assert (
+        con.execute("SELECT md5, size FROM idx ORDER BY id LIMIT 2").fetchall()
+        == expected
+    )
+    assert table.num_rows == 3
 
 
 @pytest.mark.parametrize("name", ["size", "meta"])
@@ -47,57 +45,46 @@ def test_a_label_named_like_an_index_column_is_an_error(
         [PHOTO],
     )
     with pytest.raises(ValueError, match="clashes"):
-        _ = index(tmp_path, out=tmp_path / "index.parquet", label=name)
+        _ = index(tmp_path, label=name)
 
 
 def test_classes_are_kept_in_the_index(tmp_path: Path) -> None:
     write(tmp_path / "train.parquet", [(PHOTO, 0)])
-    out = tmp_path / "index.parquet"
 
-    _ = index(tmp_path, out=out, classes=["cat", "dog"])
+    selection = index(tmp_path, classes=["cat", "dog"])
 
-    con = duckdb.connect()
-    record = con.execute(
-        "SELECT decode(value) FROM parquet_kv_metadata(?) WHERE decode(key) = 'duckroom_index'",
-        [str(out)],
-    ).fetchall()
-    assert json.loads(str(record[0][0]))["classes"] == ["cat", "dog"]
+    assert selection.classes == ("cat", "dog")
 
 
-def test_a_second_run_ignores_the_first_index_in_the_folder(tmp_path: Path) -> None:
+def test_index_does_not_write_any_file(tmp_path: Path) -> None:
     write(tmp_path / "train.parquet", [(PHOTO, 0), (OTHER, 1)])
-    _ = index(tmp_path, out=tmp_path / "first.parquet")
+    before = sorted(tmp_path.iterdir())
 
-    _ = index(tmp_path, out=tmp_path / "second.parquet")
+    _ = index(tmp_path)
 
-    con = duckdb.connect()
-    count = con.execute(
-        f"SELECT count(*) FROM read_parquet('{tmp_path / 'second.parquet'}')"
-    ).fetchall()
-    assert count == [(2,)]
+    assert sorted(tmp_path.iterdir()) == before
 
 
-def test_the_index_is_zstd_compressed(tmp_path: Path) -> None:
+def test_a_second_call_for_the_same_path_uses_the_cache(tmp_path: Path) -> None:
+    write(tmp_path / "train.parquet", [(PHOTO, 0), (OTHER, 1)])
+    first = index(tmp_path)
+    # Change the dataset on disk; the cached selection must keep the first index.
     write(tmp_path / "train.parquet", [(PHOTO, 0)])
-    out = tmp_path / "index.parquet"
 
-    _ = index(tmp_path, out=out)
-
-    con = duckdb.connect()
-    codecs = con.execute(
-        "SELECT DISTINCT compression FROM parquet_metadata(?) WHERE path_in_schema <> ''",
-        [str(out)],
-    ).fetchall()
-    assert codecs == [("ZSTD",)]
+    second = index(tmp_path)
+    assert second is first
+    assert second.ids == (0, 1)
+    assert index(str(tmp_path)) is first
 
 
-def test_an_existing_out_file_is_not_overwritten(tmp_path: Path) -> None:
+def test_the_cache_keeps_different_options_apart(tmp_path: Path) -> None:
     write(tmp_path / "train.parquet", [(PHOTO, 0)])
-    out = tmp_path / "index.parquet"
-    _ = out.write_bytes(b"keep me")
-    with pytest.raises(FileExistsError):
-        _ = index(tmp_path, out=out)
-    assert out.read_bytes() == b"keep me"
+    plain = index(tmp_path)
+    named = index(tmp_path, classes=["cat"])
+
+    assert named is not plain
+    assert plain.classes is None
+    assert named.classes == ("cat",)
 
 
 PET = (
@@ -114,22 +101,18 @@ CIFAR10 = (
     ids=["pet", "cifar10"],
 )
 def test_real_dataset_ids_are_0_to_n_and_md5_matches(
-    tmp_path: Path, source: Path, rows: int, column: str
+    source: Path, rows: int, column: str
 ) -> None:
     if not source.exists():
         pytest.skip(f"{source} is not downloaded")
-    out = tmp_path / "index.parquet"
 
-    _ = index(source, out=out)
+    selection = index(source)
 
+    assert selection.ids == tuple(range(rows))
     con = duckdb.connect()
-    stats = con.execute(
-        "SELECT count(*), min(id), max(id), count(DISTINCT id) "
-        + f"FROM read_parquet('{out}')"
-    ).fetchall()
-    assert stats == [(rows, 0, rows - 1, rows)]
+    _ = con.register("idx", selection.table)
     mismatches = con.execute(
-        f"""SELECT count(*) FROM read_parquet('{out}') i
+        f"""SELECT count(*) FROM idx i
         JOIN (SELECT md5({column}.bytes) AS md5, file_row_number AS n
               FROM read_parquet('{source}', file_row_number = true)) o
         ON o.n = i.id WHERE o.md5 <> i.md5"""

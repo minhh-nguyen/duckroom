@@ -1,5 +1,10 @@
 # Plan: `duckroom.index()`
 
+> **Update 2026-12-20:** the index is now an in-memory `pyarrow.Table`. `duckroom.index()` returns a
+> `Selection` directly; `out=` and `open()` were removed. The measurements below were taken when the
+> index was a parquet file. See [python/README.md](../python/README.md) and
+> [python/benchmark/](../python/benchmark/README.md) for the current API and comparison.
+
 Decided on 2026-12-15. This replaces "`optimize()` first" in `IDEA.md`. `optimize()` was removed on 2026-12-15 (see below).
 
 ## Goal
@@ -56,8 +61,7 @@ Many machine learning engineers do not write SQL, so every common task has a pla
 stays available for the rest.
 
 ```python
-duckroom.index("pet/data", out="pet.index.parquet")
-images = duckroom.open("pet.index.parquet")
+images = duckroom.index("pet/data")
 
 train = images.filter(min_width=256, min_height=256).drop_duplicates()
 photos = duckroom.dataset(train, transform=transform)
@@ -124,8 +128,7 @@ class Photos(Dataset):
 ```python
 import duckroom
 
-duckroom.index("pet/data", out="pet.index.parquet")                  # duckroom, once
-images = duckroom.open("pet.index.parquet")                          # duckroom
+images = duckroom.index("pet/data")                                  # duckroom, one scan
 train = images.filter(split="train", min_width=256, min_height=256)  # duckroom, no decoding
 photos = duckroom.dataset(train, transform=transform)                # duckroom: decode + label
 
@@ -138,18 +141,20 @@ image, label = photos[0]
 | Step           | Original                                       | With duckroom                                                    |
 | -------------- | ---------------------------------------------- | ---------------------------------------------------------------- |
 | Filter by size | Decode every image to read its size            | Read two columns of the index; no image is decoded               |
-| Extra disk     | `load_dataset` writes its own Arrow cache      | One small index file                                             |
+| Extra disk     | `load_dataset` writes its own Arrow cache      | No extra disk (in-memory index)                                  |
 | Read image `i` | Done by `datasets`, already decoded            | `photos[i]` returns a PIL RGB image and its label                |
 | Labels         | `row["label"]`                                 | `photos.labels`                                                  |
-| Several runs   | The filter runs again unless `datasets` caches | `index()` once; `open()` and `filter()` are quick                |
+| Several runs   | The filter runs again unless `datasets` caches | `index()` once; `filter()` is quick                              |
 
 Step 0 measured the claims in the rows "Filter by size", "Extra disk" and "Several runs" (see below).
 `Selection.labels`, `Selection[i]` and `duckroom.dataset()` exist, and `fetch()` uses the fast read
-path since 2026-12-15. The index is a normal parquet file, so SQL on it works in plain DuckDB, without
-the extension.
+path since 2026-12-15. At the time of this plan the index was a normal parquet file, so SQL on it
+worked in plain DuckDB, without the extension; now it is an in-memory Arrow table that can be
+registered in DuckDB the same way.
 
-## The index file
+## The index table
 
+When this plan was written, the index was a parquet file; it is now an in-memory Arrow table.
 One row per image, in the order of the original rows.
 
 | Column                                               | Meaning                                             |
@@ -164,8 +169,9 @@ One row per image, in the order of the original rows.
 | `width`, `height`, `format`, `device`, `source_type` | From `image_metadata()`                             |
 | label and other small columns                        | Copied from the original                            |
 
-File metadata: format version, codec, and for each original file its path (relative to the index),
-size and a checksum of its footer. `open()` stops with an error if one of them no longer matches.
+When the index was a parquet file, its metadata held the format version, codec, and for each
+original file its path (relative to the index), size and a checksum of its footer; `open()` stopped
+with an error if one of them no longer matched.
 
 Measured on 2026-12-15, with every image byte-identical to DuckDB's, also through a `DataLoader` with
 8 workers:

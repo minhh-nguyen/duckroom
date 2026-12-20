@@ -1,25 +1,24 @@
-"""Write an index: one row per image with its metadata and its place in the original file.
+"""Build an in-memory index: one row per image with its metadata and its place in the original file.
 
-The index is a normal parquet file without image bytes, so SQL can filter it without the
-extension.
+The index is a pyarrow.Table kept in memory, so no file is written. SQL can filter it by
+registering the table in DuckDB, and Selection.fetch() reads images from the original files.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
+import threading
 from collections.abc import Sequence
-from pathlib import Path
+from typing import cast
 
 import duckdb
 import pyarrow as pa
 
 from duckroom.connection import connect
 from duckroom.pages import Location, locate
-from duckroom.source import INDEX_KEY, Source, open_source, quote
+from duckroom.selection import Selection
+from duckroom.source import Source, open_source, quote
 
-INDEX_VERSION = 3
 # Columns index() writes itself. A label with one of these names would clash with them.
 RESERVED = {
     "id",
@@ -35,28 +34,68 @@ RESERVED = {
     "meta",
     *Location._fields,
 }
-FOOTER_TAIL = 8  # 4 bytes of footer length, then the magic b"PAR1"
+
+# One cached Selection per path and set of options, for the life of this process.
+CacheKey = tuple[str, str | None, str | None, tuple[str, ...] | None]
+_CACHE: dict[CacheKey, Selection] = {}
+_CACHE_LOCKS: dict[CacheKey, threading.Lock] = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def cache_key(
+    path: str | os.PathLike[str],
+    image: str | None,
+    label: str | None,
+    classes: tuple[str, ...] | None,
+) -> CacheKey:
+    """Return the cache key: the absolute path and the options that change the index."""
+    normalized = os.path.abspath(os.path.expanduser(str(os.fspath(path))))
+    return normalized, image, label, classes
+
+
+def key_lock(key: CacheKey) -> threading.Lock:
+    """Return the lock for one cache key, so the same path is built only once."""
+    with _CACHE_LOCK:
+        lock = _CACHE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _CACHE_LOCKS[key] = lock
+        return lock
 
 
 def index(
     path: str | os.PathLike[str],
     *,
-    out: str | os.PathLike[str],
     image: str | None = None,
     label: str | None = None,
     classes: Sequence[str] | None = None,
-) -> Path:
-    """Write the index of a local parquet dataset to out, and return its path.
+) -> Selection:
+    """Scan a local parquet dataset and return its in-memory index.
 
     path is a folder, a glob or one file; every split is indexed, in the order of the files.
-    out must not exist yet. The original files are only read. Every parquet compression works;
-    with Snappy or no compression, images can later be read without the rest of their page.
+    The first call for a path with the same options scans the files; later calls return the
+    cached Selection without scanning again. The original files are only read. Every parquet
+    compression works; with Snappy or no compression, images can later be read without the
+    rest of their page.
     """
-    target = Path(os.fspath(out))
-    if target.exists():
-        raise FileExistsError(
-            f"{str(target)!r} already exists; remove it or pick another"
-        )
+    names = None if classes is None else tuple(classes)
+    key = cache_key(path, image, label, names)
+    with key_lock(key):
+        cached = _CACHE.get(key)
+        if cached is not None:
+            return cached
+        selection = build_index(path, image, label, names)
+        _CACHE[key] = selection
+        return selection
+
+
+def build_index(
+    path: str | os.PathLike[str],
+    image: str | None,
+    label: str | None,
+    classes: Sequence[str] | None,
+) -> Selection:
+    """Scan the files once and return the Selection to cache."""
     con = connect()
     try:
         source = open_source(con, path, image, label, classes)
@@ -65,15 +104,26 @@ def index(
                 f"The label column {source.label!r} clashes with an index column; "
                 + "rename it first"
             )
-        target.parent.mkdir(parents=True, exist_ok=True)
-        write_index(con, source, target)
+        table, bases, codecs = build_table(con, source)
     finally:
         con.close()
-    return target
+    return Selection(
+        table=table,
+        ids=tuple(range(table.num_rows)),
+        label_column=source.label,
+        classes=None if source.classes is None else tuple(source.classes),
+        splits=tuple(source.splits),
+        files=tuple(source.files),
+        bases=tuple(bases),
+        codecs=tuple(codecs),
+        image_sql=source.image_sql,
+    )
 
 
-def write_index(con: duckdb.DuckDBPyConnection, source: Source, target: Path) -> None:
-    """Run one COPY that writes every image's row, with the file record in the metadata."""
+def build_table(
+    con: duckdb.DuckDBPyConnection, source: Source
+) -> tuple[pa.Table, list[int], list[str]]:
+    """Run one query over every file and return its rows as an Arrow table."""
     branches: list[str] = []
     params: list[object] = []
     base = 0
@@ -86,7 +136,7 @@ def write_index(con: duckdb.DuckDBPyConnection, source: Source, target: Path) ->
         params.extend([base, number, split, file])
         bases.append(base)
         rows = con.execute("SELECT count(*) FROM read_parquet(?)", [file]).fetchall()
-        base += int(rows[0][0])  # pyright: ignore[reportAny]
+        base += cast(int, rows[0][0])
         codec, found = locate(file, source.image_path)
         codecs.append(codec)
         places.extend((number, md5, place) for md5, place in found.items())
@@ -106,26 +156,8 @@ def write_index(con: duckdb.DuckDBPyConnection, source: Source, target: Path) ->
         ORDER BY id
     """
     _ = con.register("places", places_table(places))
-    record = json.dumps(
-        {
-            "version": INDEX_VERSION,
-            # base: the id of the file's first image, to find a row in the original file.
-            "files": [
-                {**file_record(file, target.parent), "base": base, "codec": codec}
-                for file, base, codec in zip(source.files, bases, codecs, strict=True)
-            ],
-            "image": source.image_sql,
-            "classes": source.classes,
-            "label": source.label,
-        }
-    )
-    # DuckDB writes the metadata in the COPY itself; quotes in the JSON are doubled for SQL.
-    kv = record.replace("'", "''")
-    out_path = str(target).replace("'", "''")
-    _ = con.execute(
-        f"COPY ({query}) TO '{out_path}' (FORMAT parquet, COMPRESSION zstd, KV_METADATA {{'{INDEX_KEY}': '{kv}'}})",
-        params,
-    )
+    table = cast(pa.Table, con.sql(query, params=params).to_arrow_table())
+    return table, bases, codecs
 
 
 def places_table(places: list[tuple[int, str, Location]]) -> pa.Table:
@@ -152,24 +184,3 @@ def branch_sql(source: Source) -> str:
                image_metadata({image}) AS meta
         FROM read_parquet(?, file_row_number = true)
     """
-
-
-def file_record(file: str, folder: Path) -> dict[str, object]:
-    """Describe one original file: its path from the index, its size and its footer's hash.
-
-    The footer holds the schema and the row groups. If it changes, the positions in the file
-    no longer match the index, so open() refuses the index.
-    """
-    with open(file, "rb") as handle:
-        _ = handle.seek(-FOOTER_TAIL, os.SEEK_END)
-        tail = handle.read(FOOTER_TAIL)
-        if tail[4:] != b"PAR1":
-            raise ValueError(f"{file!r} is not a parquet file")
-        length = int.from_bytes(tail[:4], "little")
-        _ = handle.seek(-(FOOTER_TAIL + length), os.SEEK_END)
-        footer = handle.read(length)
-    return {
-        "path": os.path.relpath(file, folder),
-        "size": os.path.getsize(file),
-        "footer_sha256": hashlib.sha256(footer).hexdigest(),
-    }

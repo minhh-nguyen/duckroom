@@ -43,37 +43,36 @@ What it does not tell you:
 ## `index()`
 
 ```python
-path = duckroom.index("pet/data", out="pet.index.parquet")
+images = duckroom.index("pet/data")
 ```
 
-`index()` writes one small parquet file with one row per image: `id`, `file`, `split`, the label
-column (if there is one), `size`, `md5`, `width`, `height`, `format`, `device` and `source_type`.
-Four more columns say where the image lies in its original file: `read_offset`, `read_length`,
-`raw_length` and `skip`. The index keeps no image bytes. `index()` only reads the original files, and
-every split goes into the same index. Run it once, then `open()` the saved file each time.
-
-| Dataset                 | Images | Original files | Index   |
-| ----------------------- | ------ | -------------- | ------- |
-| Oxford-IIIT Pet, train  | 3680   | 378 MB         | 131 KB  |
-| CIFAR-10, train         | 50,000 | 120 MB         | 1.26 MB |
-| ImageNet-1k, two shards | 8716   | 1.00 GB        | 341 KB  |
+`index()` scans the original parquet files once and returns an in-memory `Selection`: a
+`pyarrow.Table` with one row per image plus the paths and codecs of the original files. The table has
+`id`, `file`, `split`, the label column (if there is one), `size`, `md5`, `width`, `height`, `format`,
+`device` and `source_type`. Four more columns say where the image lies in its original file:
+`read_offset`, `read_length`, `raw_length` and `skip`. It keeps no image bytes, and it writes no file
+to disk. Every split goes into the same index.
 
 Pass `image=`, `label=` or `classes=` when the columns or class names found automatically are wrong.
 
-- `out` must not exist yet; the call stops with an error instead of overwriting it.
-- The original files are recorded by path (relative to the index), size and a checksum of their
-  footer. `open()` stops with an error if one of them is missing or changed.
-- The index is a normal parquet file, so plain SQL works on it without the extension:
-
-```sql
-SELECT format, count(*) FROM read_parquet('pet.index.parquet') GROUP BY format;
-```
-
-## `open()`
+- The index lives in memory for this process. The first call for a path scans the original files
+  once; later calls with the same path and options return the cached `Selection` without scanning
+  again. There is no `out=` and no `open()`.
+- The original files are recorded by absolute path. Do not move or change them while a selection is
+  in use; a changed file is not noticed by the cache until the process ends.
+- The table is a normal Arrow table, so SQL can query it by registering it in DuckDB:
 
 ```python
-images = duckroom.open("pet.index.parquet")
+import duckdb
 
+con = duckdb.connect()
+con.register("images", images.table)
+con.sql("SELECT format, count(*) FROM images GROUP BY format").show()
+```
+
+## Selection
+
+```python
 train = images.filter(split="train", min_width=256, min_height=256)
 print(len(train))     # number of images left
 print(train.ids)      # their ids in the original dataset, sorted
@@ -104,16 +103,22 @@ Conditions of `filter()`: `split`, `label`, `min_width`, `min_height`, `min_size
 - An image without a readable width does not pass `min_width`, and one without a height does not pass
   `min_height`.
 - `where()` puts its text into the query as it is. Never pass text from strangers.
-- Values given to `filter()` go to DuckDB as query parameters, never into the SQL text.
+- `filter()` compares values directly with the Arrow columns; it never puts them into SQL text.
 - An image that is `NULL` in the original files raises an error when it is read.
 
 **Any parquet compression works; fast random reads need Snappy or uncompressed files.** For these,
-the index holds the place of each image, and `fetch()` reads only the bytes around it from the
-original file. `read_offset` is `NULL` in the index for an image that cannot be read this way, for
-example in a zstd file. Such an image is read through DuckDB, which returns the same bytes but is
-slower. An index from an older duckroom version must be written again.
+the in-memory index holds the place of each image, and `fetch()` reads only the bytes around it from
+the original file. `read_offset` is `NULL` in the index for an image that cannot be read this way,
+for example in a zstd file. Such an image is read through DuckDB, which returns the same bytes but
+is slower.
 
-On the three datasets above, every image read this way was byte-identical to the one DuckDB reads.
+On the three datasets below, every image read this way was byte-identical to the one DuckDB reads.
+
+| Dataset                 | Images | Original files |
+| ----------------------- | ------ | -------------- |
+| Oxford-IIIT Pet, train  | 3680   | 378 MB         |
+| CIFAR-10, train         | 50,000 | 120 MB         |
+| ImageNet-1k, two shards | 8716   | 1.00 GB        |
 
 ## `dataset()`
 
@@ -146,21 +151,35 @@ workers, with decoding and a resize to 224x224.
 
 | Reader                     | Images/s (min to max) | Prepare + clean | New files on disk |
 | -------------------------- | --------------------- | --------------- | ----------------- |
-| duckroom                   | 1912 (1903–1968)      | 0.58 s          | 0.13 MB           |
+| duckroom                   | 1912 (1903–1968)      | 0.58 s          | 0                 |
 | `load_dataset()`           | 1982 (1935–1990)      | 0.93 s          | 378 MB            |
 | Every image in a list, RAM | 1966 (1953–1969)      | 0.34 s          | 0                 |
 
 Median of 3 epochs; preparing and cleaning were timed once. Apple M5, 10 cores, 24 GiB RAM, Python
-3.15.2, `datasets` 5.2.0, DuckDB 2.0.1.
+3.15.2, `datasets` 5.2.0, DuckDB 2.0.1. The duckroom numbers were measured with the earlier on-disk
+index; the current in-memory index writes nothing.
 
 **This is one measurement on one machine, and the script that made it is not in this repository.**
 Treat the speeds as a rough guide, not a result you can rerun. Only the last column is easy to check
-yourself: compare the size of the index file with the cache folder that `load_dataset()` writes.
+yourself: duckroom writes no files; compare the cache folder that `load_dataset()` writes.
 
 - duckroom is about as fast here, not faster. What it saves is the second copy of the dataset.
 - `load_dataset(streaming=True)` writes no copy either, but it shuffles only roughly and cannot read
   the image at a given position.
 - A dataset larger than the RAM is **not measured yet**.
+
+## Benchmark
+
+`benchmark/benchmark.py` compares the in-memory index with querying the original parquet files
+directly with DuckDB. It reports one-time index build time, metadata filtering, one random image,
+a random batch and a random epoch without decoding. If no local dataset is given, it generates a
+small synthetic dataset. It also saves a bar chart of the timings to `--out` (default
+`benchmark.png`). See [benchmark/README.md](benchmark/README.md).
+
+```sh
+PYTHONPATH=. DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension \
+  .venv/bin/python benchmark/benchmark.py
+```
 
 ## Setup
 
