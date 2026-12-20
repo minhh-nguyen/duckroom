@@ -195,6 +195,20 @@ blob = con.execute(
 assert blob == images[0]
 ```
 
+## Interact with pyarrow.Table
+
+`pyarrow.Table` can be easily transformd into DataFrame and interacted by other libraries such as **pandas** or **polar**
+
+```python
+import duckroom
+
+photos = duckroom.read_exif("~/Pictures/**/*")
+
+df = photos.to_pandas()                          # pandas
+import polars as pl; pl_df = pl.from_arrow(photos)   # Polars
+import duckdb; duckdb.sql("SELECT device, count(*) FROM photos GROUP BY device")  # SQL
+```
+
 ## Limitations
 
 - **Formats:** JPEG and PNG. WebP, HEIC and others give `format = NULL` and `NULL` metadata.
