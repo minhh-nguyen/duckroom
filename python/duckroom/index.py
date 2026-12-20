@@ -13,11 +13,11 @@ from typing import cast
 import duckdb
 import pyarrow as pa
 
-from duckroom.cache import Cached, norm_path
+from duckroom.cache import Cached, file_stamp, norm_path
 from duckroom.connection import connect
 from duckroom.pages import Location, locate
 from duckroom.selection import Selection
-from duckroom.source import Source, open_source, quote
+from duckroom.source import Source, find_files, open_source, quote
 
 # Columns index() writes itself. A label with one of these names would clash with them.
 RESERVED = {
@@ -51,13 +51,15 @@ def index(
 
     path is a folder, a glob or one file; every split is indexed, in the order of the files.
     The first call for a path with the same options scans the files; later calls return the
-    cached Selection without scanning again. The original files are only read. Every parquet
+    cached Selection, until a file is added, removed, or changed in size or modification time.
+    The original files are only read. Every parquet
     compression works; with Snappy or no compression, images can later be read without the
     rest of their page.
     """
     names = None if classes is None else tuple(classes)
     key: CacheKey = (norm_path(path), image, label, names)
-    return _CACHE.get(key, lambda: build_index(path, image, label, names))
+    version = tuple((file, *file_stamp(file)) for file in find_files(path))
+    return _CACHE.get(key, version, lambda: build_index(path, image, label, names))
 
 
 def build_index(
@@ -75,6 +77,8 @@ def build_index(
                 f"The label column {source.label!r} clashes with an index column; "
                 + "rename it first"
             )
+        # Taken before the files are read, so a change during the scan is noticed.
+        stamps = tuple(file_stamp(file) for file in source.files)
         table, bases, codecs = build_table(con, source)
     finally:
         con.close()
@@ -85,6 +89,7 @@ def build_index(
         classes=None if source.classes is None else tuple(source.classes),
         splits=tuple(source.splits),
         files=tuple(source.files),
+        stamps=stamps,
         bases=tuple(bases),
         codecs=tuple(codecs),
         image_sql=source.image_sql,

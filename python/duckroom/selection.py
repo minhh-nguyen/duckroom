@@ -14,6 +14,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from duckroom.cache import file_stamp
 from duckroom.pages import read_image
 from duckroom.source import quote
 
@@ -37,6 +38,7 @@ class Selection:
     classes: tuple[str, ...] | None  # class names, in the order of the integer labels
     splits: tuple[str, ...]  # every split of the index, to check split=...
     files: tuple[str, ...]  # the original files, as absolute paths
+    stamps: tuple[tuple[int, int], ...]  # size and time of each file when indexed
     bases: tuple[int, ...]  # the id of the first image of each original file
     codecs: tuple[str, ...]  # compression of the images in each original file
     image_sql: str  # SQL expression for the image bytes in an original file
@@ -52,12 +54,17 @@ class Selection:
         """Return the bytes of the image at this position in the selection."""
         return self.fetch([position])[0]
 
-    @cached_property
+    @property
     def labels(self) -> list[int | None]:
         """Return the label of every image left, in the same order as ids.
 
-        Read from the index once, then kept on this selection.
+        A new list each time, so changing it does not change this selection.
         """
+        return list(self.stored_labels)
+
+    @cached_property
+    def stored_labels(self) -> tuple[int | None, ...]:
+        """Read the labels from the index once, then keep them on this selection."""
         if self.label_column is None:
             raise ValueError("This index has no label column")
         rows = self.query(
@@ -65,7 +72,7 @@ class Selection:
             + f"WHERE {IN_SELECTION} ORDER BY id",
             [],
         )
-        return [cast(int | None, row[0]) for row in rows]
+        return tuple(cast(int | None, row[0]) for row in rows)
 
     @cached_property
     def places(self) -> dict[str, pa.Int64Array]:
@@ -180,9 +187,11 @@ class Selection:
 
         An image with a known place is read straight from its file. The others are read through
         DuckDB, which is correct but can scan much of the original file. Only they use con;
-        without it a one-thread connection is opened and closed here.
+        without it a one-thread connection is opened and closed here. An original file that
+        changed after it was indexed is an error.
         """
         ids = [self.id_at(position) for position in positions]
+        self.check_unchanged(ids)
         # A negative position counts from the end.
         rows = {image: p % len(self) for image, p in zip(ids, positions, strict=True)}
         found = self.read_places(rows)
@@ -195,6 +204,15 @@ class Selection:
                     f"Image {image} has no bytes: it is NULL in the original"
                 )
         return [found[image] for image in ids]
+
+    def check_unchanged(self, images: Sequence[int]) -> None:
+        """Raise if a file holding one of these images changed after it was indexed."""
+        for number in {self.file_of(image) for image in images}:
+            if file_stamp(self.files[number]) != self.stamps[number]:
+                raise ValueError(
+                    f"{self.files[number]!r} changed after it was indexed; "
+                    + "call index() again"
+                )
 
     def read_places(self, rows: dict[int, int]) -> dict[int, bytes]:
         """Read the images whose place is known. rows maps an id to its row in places."""
@@ -220,7 +238,7 @@ class Selection:
                     if len(data) != length:
                         raise ValueError(
                             f"{self.files[number]!r} ends inside image {image}; "
-                            + "the original file changed, create the index again"
+                            + "the original file changed, call index() again"
                         )
                     found[image] = read_image(
                         data, self.codecs[number], raw_length, skip, size

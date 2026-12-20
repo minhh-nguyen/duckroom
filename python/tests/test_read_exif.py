@@ -7,7 +7,7 @@ import duckdb
 import pytest
 
 import duckroom
-from tests.conftest import DATA, PHOTO
+from tests.conftest import DATA, OTHER, PHOTO
 
 COLUMNS = [
     "filename",
@@ -91,13 +91,46 @@ def test_a_second_call_for_the_same_pattern_uses_the_cache(tmp_path: Path) -> No
     photo = tmp_path / "a.jpg"
     _ = photo.write_bytes(PHOTO)
     first = duckroom.read_exif(photo)
-    # Change the file on disk; the cached table keeps what the first call read.
+
+    assert duckroom.read_exif(tmp_path / "a.jpg") is first
+    assert duckroom.read_exif(str(photo)) is first
+
+
+def test_a_changed_file_is_read_again(tmp_path: Path) -> None:
+    photo = tmp_path / "a.jpg"
+    _ = photo.write_bytes(PHOTO)
+    _ = duckroom.read_exif(photo)
     _ = photo.write_bytes(b"not an image")
 
-    second = duckroom.read_exif(tmp_path / "a.jpg")
-    assert second is first
-    assert second.column("format").to_pylist() == ["jpeg"]
-    assert duckroom.read_exif(str(photo)) is first
+    assert duckroom.read_exif(photo).column("format").to_pylist() == [None]
+
+
+def test_an_added_file_is_in_the_next_table(tmp_path: Path) -> None:
+    _ = (tmp_path / "a.jpg").write_bytes(PHOTO)
+    assert duckroom.read_exif(tmp_path / "*.jpg").num_rows == 1
+    _ = (tmp_path / "b.jpg").write_bytes(OTHER)
+
+    assert duckroom.read_exif(tmp_path / "*.jpg").num_rows == 2
+
+
+def test_the_filename_is_the_path_as_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(DATA)
+
+    assert duckroom.read_exif("a.jpg").column("filename").to_pylist() == ["a.jpg"]
+
+
+def test_a_relative_pattern_follows_the_working_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, photo in (("one", PHOTO), ("two", OTHER)):
+        (tmp_path / name).mkdir()
+        _ = (tmp_path / name / "a.jpg").write_bytes(photo)
+    monkeypatch.chdir(tmp_path / "one")
+    first = duckroom.read_exif("a.jpg")
+    monkeypatch.chdir(tmp_path / "two")
+
+    assert duckroom.read_exif("a.jpg").column("size").to_pylist() == [len(OTHER)]
+    assert first.column("size").to_pylist() == [len(PHOTO)]
 
 
 def test_different_patterns_are_cached_apart(tmp_path: Path) -> None:

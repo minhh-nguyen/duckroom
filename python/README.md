@@ -20,9 +20,10 @@ that is not a JPEG or PNG gets `format = NULL`. The columns are the ones of the 
 - Rows come in no fixed order: sort the table when the order matters.
 - A pattern that matches no file raises `duckdb.IOException`.
 - It needs the extension, and opens its own connection like `audit()`.
-- The table is cached per pattern for this process: the first call reads the headers, later
-  calls with the same path or glob return the same table without reading again. Do not change
-  the files while using a cached table; a change is not noticed until the process ends.
+- The table is cached per pattern for this process: later calls with the same path or glob
+  return the same table without reading the headers again. A file that was added, removed, or
+  changed in size or modification time makes the next call read again. Remote patterns
+  (`s3://`, `https://`) are never cached.
 
 ## `audit()`
 
@@ -60,9 +61,11 @@ Pass `image=`, `label=` or `classes=` when the columns or class names found auto
 
 - The index lives in memory for this process. The first call for a path scans the original files
   once; later calls with the same path and options return the cached `Selection` without scanning
-  again. There is no `out=` and no `open()`.
-- The original files are recorded by absolute path. Do not move or change them while a selection is
-  in use; a changed file is not noticed by the cache until the process ends.
+  again, until a file is added, removed, or changed in size or modification time. There is no
+  `out=` and no `open()`.
+- The original files are recorded by absolute path. Reading an image from a file that changed
+  after it was indexed is an error: call `index()` again. A change that keeps both the size and
+  the modification time is not noticed.
 - The table is a normal Arrow table, so SQL can query it by registering it in DuckDB:
 
 ```python
@@ -210,6 +213,6 @@ DUCKROOM_EXTENSION=../build/release/extension/duckroom/duckroom.duckdb_extension
   python -m pytest tests/test_selection.py -x -q
 ```
 
-The test files are `test_audit.py`, `test_dataset.py`, `test_index.py`, `test_pages.py`,
-`test_read_exif.py` and `test_selection.py`.
+The test files are `test_audit.py`, `test_cache.py`, `test_dataset.py`, `test_index.py`,
+`test_pages.py`, `test_read_exif.py` and `test_selection.py`.
 Tests that use Pet or CIFAR-10 are skipped when the dataset is not downloaded in `data/`.

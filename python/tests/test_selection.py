@@ -200,3 +200,98 @@ def test_a_text_label_column_filters_by_its_values(tmp_path: Path) -> None:
         ValueError, match=r"No label 'fox'; the values are \['cat', 'dog'\]"
     ):
         _ = selection.filter(label="fox")
+
+
+@pytest.mark.parametrize("codec", ["uncompressed", "snappy", "zstd"])
+def test_fetch_after_the_file_changed_is_an_error(tmp_path: Path, codec: str) -> None:
+    file = tmp_path / "train.parquet"
+    write(file, [(PHOTO, 0), (OTHER, 1)], f", COMPRESSION {codec}")
+    old = index(tmp_path)
+    write(file, [(OTHER, 1), (PHOTO, 0)], f", COMPRESSION {codec}")
+
+    with pytest.raises(ValueError, match="changed"):
+        _ = old[0]
+
+
+def test_changing_the_labels_list_does_not_change_the_selection(
+    images: Selection,
+) -> None:
+    images.labels.reverse()
+
+    assert images.labels == [1, 0, 1, 0]
+
+
+@pytest.mark.parametrize("codec", ["uncompressed", "snappy", "zstd"])
+def test_fetch_after_the_file_changed_is_an_error(tmp_path: Path, codec: str) -> None:
+    file = tmp_path / "train.parquet"
+    write(file, [(PHOTO, 0), (OTHER, 1)], f", COMPRESSION {codec}")
+    old = index(tmp_path)
+    write(file, [(OTHER, 1), (PHOTO, 0)], f", COMPRESSION {codec}")
+
+    with pytest.raises(ValueError, match="changed"):
+        _ = old[0]
+
+
+def test_changing_the_labels_list_does_not_change_the_selection(
+    images: Selection,
+) -> None:
+    images.labels.reverse()
+
+    assert images.labels == [1, 0, 1, 0]
+
+
+@pytest.mark.parametrize("codec", ["uncompressed", "snappy", "zstd"])
+def test_fetch_after_the_file_changed_is_an_error(tmp_path: Path, codec: str) -> None:
+    file = tmp_path / "train.parquet"
+    write(file, [(PHOTO, 0), (OTHER, 1)], f", COMPRESSION {codec}")
+    old = index(tmp_path)
+    write(file, [(OTHER, 1), (PHOTO, 0)], f", COMPRESSION {codec}")
+
+    with pytest.raises(ValueError, match="changed"):
+        _ = old[0]
+
+
+def test_changing_the_labels_list_does_not_change_the_selection(
+    images: Selection,
+) -> None:
+    images.labels.reverse()
+
+    assert images.labels == [1, 0, 1, 0]
+
+
+@pytest.mark.parametrize("codec", ["uncompressed", "snappy", "zstd"])
+def test_fetch_after_the_file_changed_is_an_error(tmp_path: Path, codec: str) -> None:
+    file = tmp_path / "train.parquet"
+    write(file, [(PHOTO, 0), (OTHER, 1)], f", COMPRESSION {codec}")
+    old = index(tmp_path)
+    write(file, [(OTHER, 1), (PHOTO, 0)], f", COMPRESSION {codec}")
+
+    with pytest.raises(ValueError, match="changed"):
+        _ = old[0]
+
+
+def test_changing_the_labels_list_does_not_change_the_selection(
+    images: Selection,
+) -> None:
+    images.labels.reverse()
+
+    assert images.labels == [1, 0, 1, 0]
+
+
+@pytest.mark.parametrize("codec", ["uncompressed", "snappy", "zstd"])
+def test_fetch_after_the_file_changed_is_an_error(tmp_path: Path, codec: str) -> None:
+    file = tmp_path / "train.parquet"
+    write(file, [(PHOTO, 0), (OTHER, 1)], f", COMPRESSION {codec}")
+    old = index(tmp_path)
+    write(file, [(OTHER, 1), (PHOTO, 0)], f", COMPRESSION {codec}")
+
+    with pytest.raises(ValueError, match="changed"):
+        _ = old[0]
+
+
+def test_changing_the_labels_list_does_not_change_the_selection(
+    images: Selection,
+) -> None:
+    images.labels.reverse()
+
+    assert images.labels == [1, 0, 1, 0]

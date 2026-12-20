@@ -42,7 +42,7 @@ LOAD duckroom;
 | [docs/reference.md](docs/reference.md)     | every column, NULL rules, example queries, tips for your own photos, limitations             |
 | [docs/provenance.md](docs/provenance.md)   | AI labels and Content Credentials (C2PA): what is read, what is not verified                 |
 | [docs/development.md](docs/development.md) | build, run a local build, tests, checks before a pull request, source layout                 |
-| [python/README.md](python/README.md)       | the Python package: `read_exif()`, `audit()`, `index()`, `Selection`, `dataset()`             |
+| [python/README.md](python/README.md)       | the Python package: `read_exif()`, `audit()`, `index()`, `Selection`, `dataset()`            |
 | [docs/index-plan.md](docs/index-plan.md)   | design of `index()`: how an image is read without its whole Parquet page, and the open steps |
 | [docs/UPDATING.md](docs/UPDATING.md)       | moving to a new DuckDB version                                                               |
 
@@ -51,7 +51,8 @@ LOAD duckroom;
 The folder [`python/`](python/README.md) holds a Python package for image datasets stored as
 Parquet, such as those on the Hugging Face Hub. `index()` scans the files once and keeps an in-memory
 index that says what each image is and where it lies. With it you can filter, remove exact duplicates
-and read single images from the original files, without a second copy of the dataset:
+and read single images from the original files, without a second copy of the dataset. The index is
+cached for the process and built again when a file changes in size or modification time:
 
 ```python
 import duckroom
@@ -72,7 +73,8 @@ querying the original Parquet files directly with DuckDB.
 
 `duckroom.read_exif()` reads the metadata of any folder of photos:
 `duckroom.read_exif("~/Pictures/**/*")` returns a `pyarrow.Table` with one row per file, the same
-columns as the SQL function.
+columns as the SQL function. It caches the table the same way, so a second call does not read the
+headers again unless a file was added, removed or changed.
 
 The package is not on PyPI yet. `read_varint` and the helpers in `src/parquet_pages.cpp` are the
 first C++ pieces of the same idea, finding an image's bytes in a Parquet file without decompressing

@@ -1,7 +1,9 @@
 # Plan: `duckroom.index()`
 
 > **Update 2026-12-20:** the index is now an in-memory `pyarrow.Table`. `duckroom.index()` returns a
-> `Selection` directly; `out=` and `open()` were removed. The measurements below were taken when the
+> `Selection` directly; `out=` and `open()` were removed. It is cached per path for the process and
+> built again when a file is added, removed, or changed in size or modification time; `fetch()` on
+> an older `Selection` then raises an error. The measurements below were taken when the
 > index was a parquet file. See [python/README.md](../python/README.md) and
 > [python/benchmark/](../python/benchmark/README.md) for the current API and comparison.
 

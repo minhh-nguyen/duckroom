@@ -68,13 +68,29 @@ def test_index_does_not_write_any_file(tmp_path: Path) -> None:
 def test_a_second_call_for_the_same_path_uses_the_cache(tmp_path: Path) -> None:
     write(tmp_path / "train.parquet", [(PHOTO, 0), (OTHER, 1)])
     first = index(tmp_path)
-    # Change the dataset on disk; the cached selection must keep the first index.
-    write(tmp_path / "train.parquet", [(PHOTO, 0)])
+
+    assert index(tmp_path) is first
+    assert index(str(tmp_path)) is first
+
+
+def test_a_changed_file_is_indexed_again(tmp_path: Path) -> None:
+    write(tmp_path / "train.parquet", [(PHOTO, 0), (OTHER, 1)])
+    first = index(tmp_path)
+    write(tmp_path / "train.parquet", [(OTHER, 1)])
 
     second = index(tmp_path)
-    assert second is first
-    assert second.ids == (0, 1)
-    assert index(str(tmp_path)) is first
+
+    assert second is not first
+    assert second.labels == [1]
+    assert second[0] == OTHER
+
+
+def test_an_added_file_is_indexed_again(tmp_path: Path) -> None:
+    write(tmp_path / "train.parquet", [(PHOTO, 0)])
+    assert len(index(tmp_path)) == 1
+    write(tmp_path / "test.parquet", [(OTHER, 1)])
+
+    assert len(index(tmp_path)) == 2
 
 
 def test_the_cache_keeps_different_options_apart(tmp_path: Path) -> None:
