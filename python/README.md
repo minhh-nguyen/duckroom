@@ -33,6 +33,15 @@ import duckroom
 print(duckroom.audit("beans/data", split="train"))
 ```
 
+The report has one field per line of that output:
+
+```python
+report = duckroom.audit("pet/data", split="train")
+print(report.rows)     # 3680
+print(report.formats)  # {'jpeg': 3677, 'png': 3}
+print(report.width)    # 114..3264 (median 500)
+```
+
 `audit()` takes a folder of parquet files, a glob or one file. The split is read from the file name
 (`train-00000-of-00001.parquet`), and the class names from the metadata that the Hugging Face
 `datasets` library stores in the file. Pass `image=`, `label=` or `classes=` to override them.
@@ -97,6 +106,37 @@ print(train[0])       # the bytes of the first image left
 | `images[0]`                   | The bytes of one image; a negative position counts from the end |
 | `images.ids`                  | Ids in the original dataset, sorted                             |
 | `images.labels`               | Labels, in the same order as `ids`; read once and cached        |
+
+One example of each, on Oxford-IIIT Pet (both splits, 7349 images); the comments are the output:
+
+```python
+images = duckroom.index("pet/data")
+
+# filter(): every condition must hold
+train = images.filter(split="train", min_width=256, min_height=256)
+print(len(train))                                  # 3153
+print(len(images.filter(label="basset_hound")))    # 200, a class name
+print(len(images.filter(label=3)))                 # 200, the same class by number
+print(len(images.filter(min_size=100_000)))        # 4223, in bytes
+print(len(images.filter(format="jpeg")))           # 7345
+
+# where(): a SQL condition
+print(len(images.where("width > 2 * height")))     # 8
+
+# drop_duplicates(): Pet has no byte-identical copies
+print(len(images.drop_duplicates()))               # 7349
+
+# sample(): the same seed gives the same images
+chosen = train.sample(3, seed=0)
+print(chosen)                                      # Selection(3 images)
+print(chosen.ids)                                  # (5495, 5667, 7296)
+print(chosen.labels)                               # [13, 2, 13]
+
+# fetch(), [] and len(): positions count inside the selection
+print([len(b) for b in chosen.fetch([0, 2])])      # [90674, 123668]
+print(len(chosen[0]), len(chosen[-1]))             # 90674 123668
+print(len(chosen))                                 # 3
+```
 
 Conditions of `filter()`: `split`, `label`, `min_width`, `min_height`, `min_size`, `format`,
 `device`. `label` takes a class name or its number.

@@ -29,11 +29,12 @@ LOAD duckroom;
 
 ## Functions
 
-| Function                    | Kind   | What it does                                                                       |
-| --------------------------- | ------ | ---------------------------------------------------------------------------------- |
-| `read_exif(pattern)`        | table  | one row per file matching a path or glob: 27 columns of EXIF, XMP and C2PA data    |
-| `image_metadata(blob)`      | scalar | the same columns for image bytes already in a `BLOB`, as one `STRUCT`              |
-| `read_varint(blob, offset)` | scalar | reads one unsigned varint (the Parquet page header encoding), or `NULL` if invalid |
+| Function                        | Kind   | What it does                                                                       |
+| ------------------------------- | ------ | ---------------------------------------------------------------------------------- |
+| `read_exif(pattern)`            | table  | one row per file matching a path or glob: 27 columns of EXIF, XMP and C2PA data    |
+| `image_metadata(blob)`          | scalar | the same columns for image bytes already in a `BLOB`, as one `STRUCT`              |
+| `read_varint(blob, offset)`     | scalar | reads one unsigned varint (the Parquet page header encoding), or `NULL` if invalid |
+| `read_parquet_image(file, ...)` | scalar | one image from a Parquet file, read by the byte range that holds it                |
 
 ## Documentation
 

@@ -1,7 +1,222 @@
 # name: test/sql/parquet_pages.test
-# description: test read specific byte (image) from parquet file
+# description: read_parquet_image reads one image from a parquet file by the byte range that holds it
 # group: [sql]
 
 require duckroom
 
-# TODO: Implement this test
+# The files are written here byte by byte: 4 bytes of junk, the range, 4 bytes of junk.
+statement ok
+COPY (SELECT 'JUNKhello worldTAIL'::BLOB) TO '{TEST_DIR}/plain.bin' (FORMAT BLOB);
+
+# A Snappy range has no length prefix. 0x28 is a literal of 11 bytes.
+statement ok
+COPY (SELECT 'JUNK\x28hello worldTAIL'::BLOB) TO '{TEST_DIR}/literal.bin' (FORMAT BLOB);
+
+# A literal "abc", then a copy of 6 bytes from 3 bytes back: "abcabcabc".
+statement ok
+COPY (SELECT 'JUNK\x08abc\x09\x03TAIL'::BLOB) TO '{TEST_DIR}/copy.bin' (FORMAT BLOB);
+
+# The same, but the copy points 9 bytes back, before the start of the range.
+statement ok
+COPY (SELECT 'JUNK\x08abc\x09\x09TAIL'::BLOB) TO '{TEST_DIR}/bad_copy.bin' (FORMAT BLOB);
+
+# 200 bytes of 'a': the raw length needs a 2-byte varint.
+statement ok
+COPY (SELECT '\xF0\xC7'::BLOB || repeat('a', 200)::BLOB) TO '{TEST_DIR}/long.bin' (FORMAT BLOB);
+
+# Arguments: file, codec, read_offset, read_length, raw_length, skip, size.
+query I
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 11, 0, 11)
+----
+hello world
+
+# skip and size cut the image out of the range.
+query I
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 11, 6, 5)
+----
+world
+
+# The range may end at the end of the file.
+query I
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 15, 4, 4, 0, 4)
+----
+TAIL
+
+# An empty image, also at the very end.
+query I
+SELECT octet_length(read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 11, 11, 0))
+----
+0
+
+query I
+SELECT octet_length(read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 19, 0, 0, 0, 0))
+----
+0
+
+query I
+SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'SNAPPY', 4, 12, 11, 0, 11)
+----
+hello world
+
+query I
+SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'snappy', 4, 12, 11, 6, 5)
+----
+world
+
+query I
+SELECT read_parquet_image('{TEST_DIR}/copy.bin', 'SNAPPY', 4, 6, 9, 0, 9)
+----
+abcabcabc
+
+query I
+SELECT read_parquet_image('{TEST_DIR}/copy.bin', 'SNAPPY', 4, 6, 9, 2, 3)
+----
+cab
+
+query II
+SELECT octet_length(image), image = repeat('a', 200)::BLOB
+FROM (SELECT read_parquet_image('{TEST_DIR}/long.bin', 'SNAPPY', 0, 202, 200, 0, 200) AS image)
+----
+200	true
+
+# Many rows, more than one vector, with other ranges in each row.
+query II
+SELECT count(*), count(*) FILTER (read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 11, i % 11, 1)
+                                  = substr('hello world', (i % 11) + 1, 1)::BLOB)
+FROM range(5000) t(i)
+----
+5000	5000
+
+# Rows with different files and codecs, and a NULL row between them.
+query I
+SELECT read_parquet_image('{TEST_DIR}/' || file, codec, 4, length, raw, 0, raw)
+FROM (VALUES (1, 'plain.bin', 'UNCOMPRESSED', 11, 11),
+             (2, NULL, 'SNAPPY', 12, 11),
+             (3, 'copy.bin', 'SNAPPY', 6, 9)) t(n, file, codec, length, raw)
+ORDER BY n
+----
+hello world
+NULL
+abcabcabc
+
+# NULL in any argument gives NULL.
+query IIIIIII
+SELECT read_parquet_image(NULL, 'UNCOMPRESSED', 4, 11, 11, 0, 11),
+       read_parquet_image('{TEST_DIR}/plain.bin', NULL, 4, 11, 11, 0, 11),
+       read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', NULL, 11, 11, 0, 11),
+       read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, NULL, 11, 0, 11),
+       read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, NULL, 0, 11),
+       read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 11, NULL, 11),
+       read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 11, 0, NULL)
+----
+NULL	NULL	NULL	NULL	NULL	NULL	NULL
+
+# Everything below is an error, never wrong bytes.
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'ZSTD', 4, 11, 11, 0, 11)
+----
+codec must be SNAPPY or UNCOMPRESSED
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', -1, 11, 11, 0, 11)
+----
+must not be negative
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, -1, 11, 0, 11)
+----
+must not be negative
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, -1, 0, 11)
+----
+must not be negative
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 11, -1, 11)
+----
+must not be negative
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 11, 0, -1)
+----
+must not be negative
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 11, 7, 5)
+----
+ends after the decompressed bytes
+
+# skip + size must not wrap around.
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 11, 9223372036854775807, 9223372036854775807)
+----
+ends after the decompressed bytes
+
+# The range is longer than what is left of the file.
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 16, 16, 0, 1)
+----
+past the end of the file
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 20, 0, 0, 0, 0)
+----
+past the end of the file
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 9223372036854775807, 9223372036854775807, 0, 11)
+----
+past the end of the file
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 12, 0, 11)
+----
+raw_length must equal read_length
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/no_such_file', 'UNCOMPRESSED', 0, 1, 1, 0, 1)
+----
+no_such_file
+
+# A raw length that does not match the Snappy data, too small and too large.
+statement error
+SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'SNAPPY', 4, 12, 10, 0, 1)
+----
+corrupt Snappy data
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'SNAPPY', 4, 12, 12, 0, 1)
+----
+corrupt Snappy data
+
+# A range that cuts an element in two.
+statement error
+SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'SNAPPY', 4, 11, 11, 0, 1)
+----
+corrupt Snappy data
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/bad_copy.bin', 'SNAPPY', 4, 6, 9, 0, 9)
+----
+corrupt Snappy data
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'SNAPPY', 4, 0, 11, 0, 1)
+----
+corrupt Snappy data
+
+# A raw length that no data of this size can give is refused before any memory is taken.
+statement error
+SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'SNAPPY', 4, 12, 4000000000, 0, 1)
+----
+raw_length is too large
+
+# The function reads files, so the setting that forbids file access must stop it.
+statement ok
+SET enable_external_access = false;
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', 4, 11, 11, 0, 11)
+----
+Permission Error

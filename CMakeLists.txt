@@ -14,6 +14,8 @@ set(CMAKE_CXX_STANDARD
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include_directories(src/include)
+# Snappy comes with DuckDB, but a loadable extension does not get its symbols.
+include_directories(duckdb/third_party/snappy)
 
 set(EXTENSION_SOURCES
     src/duckroom_extension.cpp
@@ -25,7 +27,10 @@ set(EXTENSION_SOURCES
     src/metadata_columns.cpp
     src/image_metadata.cpp
     src/parquet_pages.cpp
-    src/read_varint.cpp)
+    src/read_varint.cpp
+    src/read_parquet_image.cpp
+    duckdb/third_party/snappy/snappy.cc
+    duckdb/third_party/snappy/snappy-sinksource.cc)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})

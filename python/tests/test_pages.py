@@ -8,6 +8,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from duckroom.connection import connect
 from duckroom.index import index
 from duckroom.pages import (
     Location,
@@ -201,3 +202,25 @@ def test_a_damaged_page_never_raises(tmp_path: Path) -> None:
                 )
                 assert hashlib.md5(got).hexdigest() == digest
                 assert got == images[digest]
+
+
+@pytest.mark.parametrize("compression", ["snappy", "none"])
+@pytest.mark.parametrize("dictionary", [False, True])
+def test_the_sql_function_reads_the_same_bytes(
+    tmp_path: Path, compression: Compression, dictionary: bool
+) -> None:
+    file = tmp_path / "train.parquet"
+    _ = select(tmp_path, compression, dictionary=dictionary)
+    codec, found = locate(str(file), "image")
+    images = [image for image in IMAGES if image is not None]
+    con = connect()
+    try:
+        for image in images:
+            place = found[hashlib.md5(image).hexdigest()]
+            rows = con.execute(
+                "SELECT read_parquet_image(?, ?, ?, ?, ?, ?, ?)",
+                [str(file), codec, *place, len(image)],
+            ).fetchall()
+            assert rows == [(image,)], len(image)
+    finally:
+        con.close()

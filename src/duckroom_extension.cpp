@@ -6,6 +6,7 @@
 #include "duckdb/parser/parsed_data/create_scalar_function_info.hpp"
 #include "duckdb/parser/parsed_data/create_table_function_info.hpp"
 #include "read_exif.hpp"
+#include "read_parquet_image.hpp"
 
 namespace duckdb {
 
@@ -46,6 +47,20 @@ static void LoadInternal(ExtensionLoader &loader) {
 	varint_description.examples = {"SELECT read_varint('\\xAC\\x02'::BLOB, 0)"};
 	read_varint.descriptions.push_back(std::move(varint_description));
 	loader.RegisterFunction(std::move(read_varint));
+
+	CreateScalarFunctionInfo read_parquet_image(GetReadParquetImageFunction());
+	FunctionDescription image_description;
+	image_description.parameter_names = {"file", "codec", "read_offset", "read_length", "raw_length", "skip", "size"};
+	image_description.parameter_types = {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::BIGINT,
+	                                     LogicalType::BIGINT,  LogicalType::BIGINT,  LogicalType::BIGINT,
+	                                     LogicalType::BIGINT};
+	image_description.description =
+	    "Reads one image from a parquet file by the byte range that holds it, without the rest of its page; "
+	    "codec is SNAPPY or UNCOMPRESSED.";
+	image_description.examples = {
+	    "SELECT read_parquet_image('train.parquet', 'SNAPPY', 4096, 70000, 65536, 120, 5000)"};
+	read_parquet_image.descriptions.push_back(std::move(image_description));
+	loader.RegisterFunction(std::move(read_parquet_image));
 }
 
 void DuckroomExtension::Load(ExtensionLoader &loader) {

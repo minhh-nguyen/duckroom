@@ -1,6 +1,6 @@
 # Reference
 
-duckroom registers three SQL functions. Load the extension first (`INSTALL duckroom FROM community; LOAD duckroom;`,
+duckroom registers four SQL functions. Load the extension first (`INSTALL duckroom FROM community; LOAD duckroom;`,
 DuckDB v2.0.1; see [development.md](development.md) for a local build).
 
 | Function                    | Kind   | Input                         | Returns                                     |
@@ -8,6 +8,7 @@ DuckDB v2.0.1; see [development.md](development.md) for a local build).
 | `read_exif(pattern)`        | table  | a path or glob                | one row per file, the metadata columns      |
 | `image_metadata(blob)`      | scalar | image bytes in a `BLOB`       | the same columns as one `STRUCT`            |
 | `read_varint(blob, offset)` | scalar | a `BLOB` and a 0-based offset | one unsigned varint as `UBIGINT`, or `NULL` |
+| `read_parquet_image(...)`   | scalar | file, codec and byte range    | the image bytes as a `BLOB`, see below      |
 
 `duckdb_functions()` lists a description and an example for each.
 
@@ -144,6 +145,56 @@ It returns `NULL` when `blob` or `offset` is `NULL`, `offset` is negative or at 
 `blob`, the bytes end before the varint does, or the value does not fit in 64 bits (more than 10
 bytes, or a 10th byte above `0x01`).
 
+## `read_parquet_image`
+
+`read_parquet_image(file, codec, read_offset, read_length, raw_length, skip, size)` reads
+`read_length` bytes of `file` from `read_offset`, decompresses them when `codec` is `SNAPPY`
+(`raw_length` is the length they give), and returns the `size` bytes from position `skip`. With
+`UNCOMPRESSED`, `raw_length` must equal `read_length`. `read_offset`, `read_length`, `raw_length`, `skip`
+and `size` are the columns of the [Python index](../python/README.md#index) of the same names.
+
+- `NULL` in any argument gives `NULL`.
+- A negative number, another codec, a range past the end of the file, or data that is not the
+  Snappy range described is an error.
+- It cannot know that a file changed: if the numbers are old, an uncompressed range returns other
+  bytes without an error.
+- It is not in the community release yet: use a [local build](development.md).
+
+A small example that makes its own file. The image `abcabcabc` is stored as a Snappy range of 6
+bytes after 4 bytes of other data:
+
+```sql
+COPY (SELECT 'JUNK\x08abc\x09\x03'::BLOB) TO 'demo.bin' (FORMAT BLOB);
+
+SELECT read_parquet_image('demo.bin', 'SNAPPY', 4, 6, 9, 0, 9);  -- abcabcabc
+SELECT read_parquet_image('demo.bin', 'SNAPPY', 4, 6, 9, 2, 3);  -- cab
+```
+
+With a real dataset, the Python index gives the numbers:
+
+```python
+import duckroom
+from duckroom.connection import connect
+
+images = duckroom.index("pet/data")
+row = images.table.slice(0, 1).to_pylist()[0]  # the first image
+
+con = connect()
+blob = con.execute(
+    "SELECT read_parquet_image(?, ?, ?, ?, ?, ?, ?)",
+    [
+        images.files[row["file"]],
+        images.codecs[row["file"]],
+        row["read_offset"],
+        row["read_length"],
+        row["raw_length"],
+        row["skip"],
+        row["size"],
+    ],
+).fetchall()[0][0]
+assert blob == images[0]
+```
+
 ## Limitations
 
 - **Formats:** JPEG and PNG. WebP, HEIC and others give `format = NULL` and `NULL` metadata.
@@ -155,3 +206,12 @@ bytes, or a 10th byte above `0x01`).
 - **Where metadata is read:** only before the image data (JPEG `SOS`, PNG `IDAT`) and within the
   first 4 MB of a file. Metadata after the image, such as in `png_exif_after_idat.png`, is not
   read. `image_metadata` has the whole `BLOB` and no 4 MB limit.
+- **`read_parquet_image` compression:** only `SNAPPY` and `UNCOMPRESSED`. `ZSTD`, `GZIP`, `LZ4` and
+  other codecs are an error; read those images with `read_parquet`, or with `fetch()` in Python,
+  which does so for you.
+- **`read_parquet_image` ranges:** it does not find the image itself. The numbers must come from an
+  index, today only the Python `index()`. A Snappy range must decompress on its own, which the C++
+  Snappy library allows for every 64 KB but the Snappy format does not promise.
+- **`read_parquet_image` changed files:** it keeps no size or modification time of the file. Old
+  numbers on a changed file give an error or, without compression, other bytes.
+- **`read_parquet_image` availability:** not in the community release yet; build it locally.
