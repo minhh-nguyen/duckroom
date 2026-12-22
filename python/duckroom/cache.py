@@ -36,10 +36,7 @@ class Cached(Generic[K, V]):
         A new version replaces the old value, so only one value per key is kept.
         """
         with self.lock:
-            lock = self.locks.get(key)
-            if lock is None:
-                lock = threading.Lock()
-                self.locks[key] = lock
+            lock = self.locks.setdefault(key, threading.Lock())
         with lock:
             entry = self.values.get(key)
             if entry is None or entry[0] != version:

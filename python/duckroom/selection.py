@@ -162,7 +162,12 @@ class Selection:
         The text goes into the query as it is, so never pass text from strangers.
         Use filter() for values that come from outside.
         """
-        return self.narrow([f"({condition})"], [])
+        rows = self.query(
+            f"SELECT id FROM {INDEX_TABLE} WHERE {IN_SELECTION} AND ({condition}) "
+            + "ORDER BY id",
+            [],
+        )
+        return replace(self, ids=first_column(rows))
 
     def drop_duplicates(self) -> Selection:
         """Keep the first of several images with the same md5. An image without md5 stays."""
@@ -309,48 +314,35 @@ class Selection:
 
     def known_value(self, column: str, value: str | int) -> str | int:
         """Return value if the index has it in this column, else raise and list the valid ones."""
-        rows = self.query_index(
+        rows = self.run(
             f"SELECT DISTINCT {quote(column)} FROM {INDEX_TABLE} "
-            + f"WHERE {quote(column)} IS NOT NULL ORDER BY 1"
+            + f"WHERE {quote(column)} IS NOT NULL ORDER BY 1",
+            [],
         )
         valid = [cast(str | int, row[0]) for row in rows]
         if value not in valid:
             raise ValueError(f"No {column} {value!r}; the values are {valid}")
         return value
 
-    def narrow(self, conditions: list[str], params: list[object]) -> Selection:
-        """Return the selection of the images that also meet every condition."""
-        where = " AND ".join([IN_SELECTION, *conditions])
-        rows = self.query(
-            f"SELECT id FROM {INDEX_TABLE} WHERE {where} ORDER BY id", params
-        )
-        return replace(self, ids=first_column(rows))
-
     def query(self, sql: str, params: list[object]) -> list[tuple[object, ...]]:
         """Run sql on the index. Its first parameter is the list of ids."""
         return self.run(sql, [list(self.ids), *params])
 
-    def query_index(self, sql: str) -> list[tuple[object, ...]]:
-        """Run sql on the whole index, whatever the selection."""
-        return self.run(sql, [])
-
     def query_arrow(self, sql: str, params: list[object]) -> pa.Table:
         """Run sql on the index and return an Arrow table."""
-        con = duckdb.connect()
-        try:
-            _ = con.register(INDEX_TABLE, self.table)
+        with self.connect_index() as con:
             return cast(pa.Table, con.sql(sql, params=params).to_arrow_table())
-        finally:
-            con.close()
 
     def run(self, sql: str, params: list[object]) -> list[tuple[object, ...]]:
-        """Run sql on a connection that lives only for this call."""
-        con = duckdb.connect()
-        try:
-            _ = con.register(INDEX_TABLE, self.table)
+        """Run sql on the index and return its rows."""
+        with self.connect_index() as con:
             return con.execute(sql, params).fetchall()
-        finally:
-            con.close()
+
+    def connect_index(self) -> duckdb.DuckDBPyConnection:
+        """Return a new connection with the index registered; the caller closes it."""
+        con = duckdb.connect()
+        _ = con.register(INDEX_TABLE, self.table)
+        return con
 
 
 def first_column(rows: list[tuple[object, ...]]) -> tuple[int, ...]:

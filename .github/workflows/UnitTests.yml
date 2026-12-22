@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  python-tests:
-    name: Python unit tests (${{ matrix.label }})
+  tests:
+    name: duckroom tests (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -54,8 +54,12 @@ jobs:
           echo "CC=cl" >> "$GITHUB_ENV"
           echo "CXX=cl" >> "$GITHUB_ENV"
 
-      - name: Build duckroom extension
+      # One build serves both test suites.
+      - name: Build duckroom extension and unittest runner
         run: make
+
+      - name: Run duckroom SQLLogicTests
+        run: make test
 
       - uses: actions/setup-python@v5
         with:
@@ -71,53 +75,3 @@ jobs:
         env:
           DUCKROOM_EXTENSION: ${{ github.workspace }}/build/release/extension/duckroom/duckroom.duckdb_extension
         run: python -m pytest tests -q
-
-  duckroom-cpp-tests:
-    name: duckroom C++ unit tests (${{ matrix.label }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            label: Linux
-          - os: macos-latest
-            label: macOS
-          - os: windows-latest
-            label: Windows
-    env:
-      GEN: ninja
-      # The CI checkout has no tags, so the build would name the DuckDB commit instead of v2.0.1.
-      OVERRIDE_GIT_DESCRIBE: v2.0.1
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Install ninja
-        shell: bash
-        run: |
-          case "$RUNNER_OS" in
-            Linux) sudo apt-get update && sudo apt-get install -y ninja-build ;;
-            macOS) brew install ninja ;;
-            Windows) choco install ninja -y ;;
-          esac
-
-      # The runner's default compiler is MinGW, which builds platform windows_amd64_mingw: DuckDB from pip
-      # and the test runner refuse that extension. Build with MSVC (windows_amd64) like the release pipeline.
-      - name: Use the MSVC compiler
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Select MSVC for CMake
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          echo "CC=cl" >> "$GITHUB_ENV"
-          echo "CXX=cl" >> "$GITHUB_ENV"
-
-      - name: Build duckroom extension and unittest runner
-        run: make
-
-      - name: Run duckroom SQLLogicTests
-        run: make test
