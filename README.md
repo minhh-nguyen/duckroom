@@ -37,18 +37,19 @@ python -c "import duckdb; duckdb.sql('INSTALL duckroom FROM community')"
 
 More steps and fixes for common errors are in [python/README.md](python/README.md#install).
 
-`parquet_image_locations` and `read_parquet_image` are not in the community release yet; see
-[development.md](docs/development.md) to build it.
+The community release (0.1.0) has `read_exif` and `image_metadata` only, and reads JPEG and PNG
+files. For HEIC, `read_varint`, `read_parquet_image` and `parquet_image_locations`, build the
+extension yourself: see [development.md](docs/development.md).
 
 ## Functions
 
-| Function                        | Kind   | What it does                                                                       |
-| ------------------------------- | ------ | ---------------------------------------------------------------------------------- |
-| `read_exif(pattern)`            | table  | one row per file matching a path or glob: 27 columns of EXIF, XMP and C2PA data    |
-| `image_metadata(blob)`          | scalar | the same columns for image bytes already in a `BLOB`, as one `STRUCT`              |
-| `read_varint(blob, offset)`     | scalar | reads one unsigned varint (the Parquet page header encoding), or `NULL` if invalid |
-| `read_parquet_image(file, ...)` | scalar | one image from a Parquet file, read by the byte range that holds it                |
-| `parquet_image_locations(...)`  | table  | where each image lies in Parquet files: the arguments of `read_parquet_image`      |
+| Function                        | Kind   | What it does                                                                                     |
+| ------------------------------- | ------ | ------------------------------------------------------------------------------------------------ |
+| `read_exif(pattern)`            | table  | one row per file matching a path or glob: 27 columns of EXIF, XMP and C2PA data                  |
+| `image_metadata(blob)`          | scalar | the same columns for image bytes already in a `BLOB`, as one `STRUCT`                            |
+| `read_varint(blob, offset)`     | scalar | reads one unsigned varint (the Parquet page header encoding), or `NULL` if invalid (local build) |
+| `read_parquet_image(file, ...)` | scalar | one image from a Parquet file, read by the byte range that holds it (local build)                |
+| `parquet_image_locations(...)`  | table  | where each image lies in Parquet files: the arguments of `read_parquet_image` (local build)      |
 
 ## Documentation
 
@@ -91,7 +92,7 @@ querying the original Parquet files directly with DuckDB.
 columns as the SQL function. It caches the table the same way, so a second call does not read the
 headers again unless a file was added, removed or changed.
 
-The package is not on PyPI yet. `read_varint` and the helpers in `src/parquet_pages.cpp` are the
+`read_varint` and the helpers in `src/parquet_pages.cpp` are the
 first C++ pieces of the same idea, finding an image's bytes in a Parquet file without decompressing
 the rest; see [index-plan.md](docs/index-plan.md).
 
