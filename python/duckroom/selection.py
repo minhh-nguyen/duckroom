@@ -40,7 +40,6 @@ class Selection:
     files: tuple[str, ...]  # the original files, as absolute paths
     stamps: tuple[tuple[int, int], ...]  # size and time of each file when indexed
     bases: tuple[int, ...]  # the id of the first image of each original file
-    codecs: tuple[str, ...]  # compression of the images in each original file
     image_sql: str  # SQL expression for the image bytes in an original file
 
     @override
@@ -75,21 +74,18 @@ class Selection:
         return tuple(cast(int | None, row[0]) for row in rows)
 
     @cached_property
-    def places(self) -> dict[str, pa.Int64Array]:
+    def places(self) -> pa.Table:
         """Return where each image left lies in its original file, in the same order as ids.
 
         Read from the index once, then kept on this selection. A NULL read_offset means that
         the image can only be read with its whole page.
         """
         table = self.query_arrow(
-            "SELECT read_offset, read_length, raw_length, skip, size "
+            "SELECT codec, read_offset, read_length, raw_length, skip, size "
             + f"FROM {INDEX_TABLE} WHERE {IN_SELECTION} ORDER BY id",
             [list(self.ids)],
         )
-        return {
-            name: cast(pa.Int64Array, table.column(name).combine_chunks())
-            for name in table.column_names
-        }
+        return table.combine_chunks()
 
     def filter(
         self,
@@ -234,6 +230,7 @@ class Selection:
             # Unbuffered: a buffer would read more than the image needs.
             with builtins.open(self.files[number], "rb", buffering=0) as file:
                 for offset, image, row in sorted(reads):
+                    codec = cast(str, places["codec"][row].as_py())
                     length, raw_length, skip, size = (
                         places[name][row].as_py()
                         for name in ("read_length", "raw_length", "skip", "size")
@@ -245,9 +242,7 @@ class Selection:
                             f"{self.files[number]!r} ends inside image {image}; "
                             + "the original file changed, call index() again"
                         )
-                    found[image] = read_image(
-                        data, self.codecs[number], raw_length, skip, size
-                    )
+                    found[image] = read_image(data, codec, raw_length, skip, size)
         return found
 
     def read_with_duckdb(

@@ -53,17 +53,17 @@ def test_same_places_as_python(
     )
     con = connect()
     rows = con.execute(
-        "SELECT md5, read_offset, read_length, raw_length, skip, size "
+        "SELECT md5, codec, read_offset, read_length, raw_length, skip, size "
         + "FROM parquet_image_locations(?, 'image.bytes')",
         [file],
     ).fetchall()
     con.close()
     found = {str(row[0]): row[1:] for row in rows}
-    _, expected = locate(file, "image.bytes")
+    expected = locate(file, "image.bytes")
     assert len(found) == len(rows)
     assert found.keys() == expected.keys()
     for digest, place in expected.items():
-        # Python gives no size; the C++ row has it after the four fields of a Location
+        # Python gives no size; the C++ row has it after the fields of a Location
         assert found[digest][: len(Location._fields)] == tuple(place)
 
 

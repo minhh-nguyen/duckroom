@@ -38,6 +38,7 @@ def select(
     compression: Compression,
     nullable: bool = True,
     dictionary: bool = False,
+    version: Literal["1.0", "2.0"] = "1.0",
 ) -> Selection:
     """Write IMAGES to a file with two row groups, and build its index."""
     images = IMAGES if nullable else [image for image in IMAGES if image is not None]
@@ -50,6 +51,7 @@ def select(
         compression=compression,
         use_dictionary=dictionary,
         row_group_size=9,
+        data_page_version=version,
     )
     return index(file)
 
@@ -58,6 +60,7 @@ def no_duckdb(*_: object) -> dict[int, bytes]:
     raise AssertionError("read through DuckDB")
 
 
+@pytest.mark.parametrize("version", ["1.0", "2.0"])
 @pytest.mark.parametrize("compression", ["snappy", "none"])
 @pytest.mark.parametrize("dictionary", [False, True])
 @pytest.mark.parametrize("nullable", [False, True])
@@ -67,8 +70,9 @@ def test_images_are_read_without_duckdb(
     compression: Compression,
     dictionary: bool,
     nullable: bool,
+    version: Literal["1.0", "2.0"],
 ) -> None:
-    selection = select(tmp_path, compression, nullable, dictionary)
+    selection = select(tmp_path, compression, nullable, dictionary, version)
     monkeypatch.setattr(Selection, "read_with_duckdb", no_duckdb)
     images = [image for image in IMAGES if image is not None]
     kept = selection.where("md5 IS NOT NULL")
@@ -102,13 +106,62 @@ def test_an_empty_selection_has_no_places(tmp_path: Path) -> None:
     assert empty.fetch([]) == []
 
 
-def test_page_version_2_is_read_through_duckdb(tmp_path: Path) -> None:
-    file = tmp_path / "train.parquet"
-    table = pa.table({"image": pa.array([b"one", b"two"], pa.binary())})
-    pq.write_table(table, file, data_page_version="2.0", use_dictionary=False)
-    selection = index(file)
-    assert selection.places["read_offset"].null_count == 2
-    assert selection.fetch([1, 0]) == [b"two", b"one"]
+def write_images(
+    folder: Path,
+    images: list[bytes],
+    version: Literal["1.0", "2.0"] | None,
+    page_size: int = 1024 * 1024,
+) -> Selection:
+    """Write Snappy images; None leaves the page version to the pyarrow default."""
+    file = folder / "train.parquet"
+    table = pa.table({"image": pa.array(images, pa.binary())})
+    if version is None:
+        pq.write_table(table, file, compression="snappy", use_dictionary=False)
+    else:
+        pq.write_table(
+            table,
+            file,
+            compression="snappy",
+            use_dictionary=False,
+            data_page_version=version,
+            data_page_size=page_size,
+            write_batch_size=1,  # the page size is checked after every batch of values
+        )
+    return index(file)
+
+
+def test_the_default_page_version_of_pyarrow_is_read_without_duckdb(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # pyarrow 27 writes version 2 pages unless told otherwise, so this must not pin the version.
+    images = [(b"duckroom %d " % i * 800)[:5000] for i in range(5)]
+    selection = write_images(tmp_path, images, None)
+    monkeypatch.setattr(Selection, "read_with_duckdb", no_duckdb)
+    assert selection.places["read_offset"].null_count == 0
+    assert selection.fetch([4, 0, 2]) == [images[4], images[0], images[2]]
+
+
+def test_a_stored_version_2_page_in_a_snappy_file_is_read_without_duckdb(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Random bytes do not compress, so the writer keeps the page as it is (is_compressed false).
+    images = [RANDOM.randbytes(5000) for _ in range(5)]
+    selection = write_images(tmp_path, images, "2.0")
+    monkeypatch.setattr(Selection, "read_with_duckdb", no_duckdb)
+    assert set(selection.places["codec"].to_pylist()) == {"UNCOMPRESSED"}
+    assert selection.fetch([3, 0]) == [images[3], images[0]]
+
+
+def test_one_snappy_file_can_hold_compressed_and_stored_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = [(b"duckroom %d " % i * 800)[:5000] for i in range(6)]
+    images = [*text, *(RANDOM.randbytes(5000) for _ in range(6)), *text[:2]]
+    selection = write_images(tmp_path, images, "2.0", page_size=12_000)
+    monkeypatch.setattr(Selection, "read_with_duckdb", no_duckdb)
+    assert set(selection.places["codec"].to_pylist()) == {"SNAPPY", "UNCOMPRESSED"}
+    order = [11, 0, 7, 3, 9]
+    assert selection.fetch(order) == [images[i] for i in order]
 
 
 def test_a_fragment_that_needs_an_earlier_one_is_refused() -> None:
@@ -144,8 +197,7 @@ def test_a_truncated_or_invalid_page_payload_is_rejected(
     with pytest.raises(UnknownLayoutError):
         locate_in_page(
             payload,
-            Page(0, len(payload), raw_size, levels=False),
-            "UNCOMPRESSED",
+            Page(0, len(payload), raw_size, levels=False, codec="UNCOMPRESSED"),
             found,
         )
 
@@ -186,7 +238,7 @@ def test_a_damaged_page_never_raises(tmp_path: Path) -> None:
                 256
             )
         file.write_bytes(damaged)
-        codec, found = locate(str(file), "image")
+        found = locate(str(file), "image")
         # A place for the md5 of a real image must give exactly that image.
         for digest, place in found.items():
             if digest in images:
@@ -195,7 +247,7 @@ def test_a_damaged_page_never_raises(tmp_path: Path) -> None:
                 ]
                 got = read_image(
                     bytes(read),
-                    codec,
+                    place.codec,
                     place.raw_length,
                     place.skip,
                     len(images[digest]),
@@ -211,7 +263,7 @@ def test_the_sql_function_reads_the_same_bytes(
 ) -> None:
     file = tmp_path / "train.parquet"
     _ = select(tmp_path, compression, dictionary=dictionary)
-    codec, found = locate(str(file), "image")
+    found = locate(str(file), "image")
     images = [image for image in IMAGES if image is not None]
     con = connect()
     try:
@@ -219,7 +271,7 @@ def test_the_sql_function_reads_the_same_bytes(
             place = found[hashlib.md5(image).hexdigest()]
             rows = con.execute(
                 "SELECT read_parquet_image(?, ?, ?, ?, ?, ?, ?)",
-                [str(file), codec, *place, len(image)],
+                [str(file), *place, len(image)],
             ).fetchall()
             assert rows == [(image,)], len(image)
     finally:

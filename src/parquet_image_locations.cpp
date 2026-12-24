@@ -26,7 +26,9 @@ constexpr int64_t REPETITION_OPTIONAL = 1;
 constexpr int64_t REPETITION_REPEATED = 2;
 constexpr int64_t PAGE_DATA = 0;
 constexpr int64_t PAGE_DICTIONARY = 2;
+constexpr int64_t PAGE_DATA_V2 = 3;
 constexpr int64_t ENCODING_PLAIN = 0;
+constexpr int64_t PARQUET_UNCOMPRESSED = 0;
 
 // A larger footer is refused: parsing it would take many times its size in memory.
 constexpr idx_t MAX_FOOTER_BYTES = idx_t(64) * 1024 * 1024;
@@ -210,14 +212,42 @@ void LocateInChunk(ClientContext &context, FileHandle &handle, idx_t file_size, 
 			Damaged(path, "a page does not match its declared size");
 		}
 		// Data pages with another encoding mostly hold numbers into the dictionary page
-		auto details = header.Field(5);
-		bool plain_data = kind == PAGE_DATA && details && Number(*details, 2, -1) == ENCODING_PLAIN;
-		if (plain_data || kind == PAGE_DICTIONARY) {
-			buffer.resize(idx_t(compressed) + 1); // never empty, as above
-			if (compressed > 0) {
-				handle.Read(buffer.data(), idx_t(compressed), position);
+		idx_t page_start = position;
+		idx_t page_compressed = idx_t(compressed);
+		idx_t page_raw = idx_t(raw_size);
+		bool plain_data = false;
+		bool has_levels = levels;
+		const PageCodec *page_codec = codec;
+		if (kind == PAGE_DATA) {
+			auto details = header.Field(5);
+			plain_data = details && Number(*details, 2, -1) == ENCODING_PLAIN;
+		} else if (kind == PAGE_DATA_V2) {
+			auto details = header.Field(8);
+			plain_data = details && Number(*details, 4, -1) == ENCODING_PLAIN;
+			if (plain_data) {
+				// The levels come first, without a length and never compressed; only the values after
+				// them are. A writer keeps a page as it is when compression does not make it smaller:
+				// the codec of the column then does not describe that page, so the page has its own.
+				int64_t skipped = Number(*details, 5, 0) + Number(*details, 6, 0);
+				bool stored = Number(*details, 7, 1) == 0;
+				if (skipped < 0 || skipped > compressed) {
+					Damaged(path, "the levels of a page are longer than the page");
+				}
+				if (stored) {
+					page_codec = FindPageCodec(PARQUET_UNCOMPRESSED);
+				}
+				page_start += idx_t(skipped);
+				page_compressed -= idx_t(skipped);
+				page_raw -= idx_t(skipped);
+				has_levels = false;
 			}
-			LocateInPage(buffer, position, idx_t(compressed), idx_t(raw_size), *codec, plain_data && levels, seen,
+		}
+		if (plain_data || kind == PAGE_DICTIONARY) {
+			buffer.resize(page_compressed + 1); // never empty, as above
+			if (page_compressed > 0) {
+				handle.Read(buffer.data(), page_compressed, page_start);
+			}
+			LocateInPage(buffer, page_start, page_compressed, page_raw, *page_codec, plain_data && has_levels, seen,
 			             locations, path);
 		}
 		position += idx_t(compressed);

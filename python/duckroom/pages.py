@@ -19,7 +19,7 @@ import pyarrow.parquet as pq
 
 FRAGMENT = 65536
 # Numbers from the parquet format: page types, and the encoding of plain values.
-DATA_PAGE, DICTIONARY_PAGE = 0, 2
+DATA_PAGE, DICTIONARY_PAGE, DATA_PAGE_V2 = 0, 2, 3
 PLAIN = 0
 SNAPPY, UNCOMPRESSED = "SNAPPY", "UNCOMPRESSED"
 
@@ -33,6 +33,7 @@ class UnknownLayoutError(ValueError):
 class Location(NamedTuple):
     """Which bytes of the file to read for one image, and where the image is in them."""
 
+    codec: str  # how those bytes are compressed; a writer may store one page of a file as it is
     read_offset: int
     read_length: int
     raw_length: int  # length after decompression
@@ -47,10 +48,11 @@ class Page:
     end: int
     raw_size: int
     levels: bool  # the values follow a block that says which rows are NULL
+    codec: str  # how the page is compressed
 
 
-def locate(file: str, column: str) -> tuple[str, dict[str, Location]]:
-    """Return the codec of the image column, and the location of every image by its md5.
+def locate(file: str, column: str) -> dict[str, Location]:
+    """Return the location of every image of the column by its md5.
 
     column is the path in the parquet schema, such as "image.bytes". Equal images share one
     location. An image is missing from the result if it can only be read with its whole page.
@@ -58,7 +60,7 @@ def locate(file: str, column: str) -> tuple[str, dict[str, Location]]:
     metadata = pq.read_metadata(file)
     paths = [metadata.schema.column(i).path for i in range(metadata.num_columns)]
     if metadata.num_rows == 0 or column not in paths:
-        return UNCOMPRESSED, {}
+        return {}
     number = paths.index(column)
     codecs = {
         metadata.row_group(group).column(number).compression
@@ -66,24 +68,24 @@ def locate(file: str, column: str) -> tuple[str, dict[str, Location]]:
     }
     codec = codecs.pop()
     if codecs or codec not in (SNAPPY, UNCOMPRESSED):
-        return codec, {}
+        return {}
     found: dict[str, Location] = {}
     with (
         open(file, "rb") as handle,
         mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data,
     ):
         try:
-            for page in image_pages(metadata, data, number):
-                locate_in_page(data, page, codec, found)
+            for page in image_pages(metadata, data, number, codec):
+                locate_in_page(data, page, found)
         # A damaged page can also raise IndexError or a decompression error; DuckDB, which
         # reads these images instead, then reports the damage itself.
         except (UnknownLayoutError, IndexError, OSError, pa.ArrowException):
-            return codec, {}
-    return codec, found
+            return {}
+    return found
 
 
 def image_pages(
-    metadata: pq.FileMetaData, data: mmap.mmap, number: int
+    metadata: pq.FileMetaData, data: mmap.mmap, number: int, codec: str
 ) -> Iterator[Page]:
     """Yield the pages of a column that hold its values as plain bytes."""
     schema = metadata.schema.column(number)
@@ -109,21 +111,46 @@ def image_pages(
             if compressed < 0 or at > end:
                 raise UnknownLayoutError("A page is larger than its column chunk")
             if kind == DICTIONARY_PAGE:
-                yield Page(start, at, raw_size, levels=False)
+                yield Page(start, at, raw_size, False, codec)
             elif kind == DATA_PAGE:
                 details = header.get(5)
                 # Another encoding: usually numbers of values in the dictionary page.
                 if isinstance(details, dict) and details.get(2) == PLAIN:
-                    yield Page(start, at, raw_size, levels=nullable)
+                    yield Page(start, at, raw_size, nullable, codec)
+            elif kind == DATA_PAGE_V2:
+                details = header.get(8)
+                if isinstance(details, dict) and details.get(4) == PLAIN:
+                    # The levels come first, without a length and never compressed (the
+                    # header gives their lengths); only the values after them are compressed.
+                    definition, repetition = details.get(5, 0), details.get(6, 0)
+                    if not (
+                        isinstance(definition, int) and isinstance(repetition, int)
+                    ):
+                        raise UnknownLayoutError("A page header has bad level lengths")
+                    skipped = definition + repetition
+                    if not 0 <= skipped <= compressed:
+                        raise UnknownLayoutError(
+                            "The levels are longer than their page"
+                        )
+                    # A writer stores a page as it is when compression does not make it
+                    # smaller, so the codec of the file does not describe that page.
+                    stored = details.get(7, 1) == 0
+                    yield Page(
+                        start + skipped,
+                        at,
+                        raw_size - skipped,
+                        False,
+                        UNCOMPRESSED if stored else codec,
+                    )
 
 
 def locate_in_page(
-    data: mmap.mmap | bytes, page: Page, codec: str, found: dict[str, Location]
+    data: mmap.mmap | bytes, page: Page, found: dict[str, Location]
 ) -> None:
     """Add the location of every image in this page to found."""
     raw = data[page.start : page.end]
     marks: list[int] | None = None
-    if codec == SNAPPY:
+    if page.codec == SNAPPY:
         marks = fragment_starts(raw, page.raw_size)
         if marks is None:
             return
@@ -142,13 +169,14 @@ def locate_in_page(
         digest = hashlib.md5(raw[start:at]).hexdigest()
         if marks is None:
             size = at - start
-            found[digest] = Location(page.start + start, size, size, 0)
+            found[digest] = Location(UNCOMPRESSED, page.start + start, size, size, 0)
             continue
         first = start // FRAGMENT
         last = max(at - 1, start) // FRAGMENT + 1
         if last >= len(marks):  # an empty image at the end of the page
             continue
         found[digest] = Location(
+            codec=SNAPPY,
             read_offset=page.start + marks[first],
             read_length=marks[last] - marks[first],
             raw_length=min(last * FRAGMENT, page.raw_size) - first * FRAGMENT,

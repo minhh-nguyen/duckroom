@@ -238,7 +238,7 @@ blob = con.execute(
     "SELECT read_parquet_image(?, ?, ?, ?, ?, ?, ?)",
     [
         images.files[row["file"]],
-        images.codecs[row["file"]],
+        row["codec"],
         row["read_offset"],
         row["read_length"],
         row["raw_length"],
@@ -284,9 +284,10 @@ import duckdb; duckdb.sql("SELECT device, count(*) FROM photos GROUP BY device")
   `parquet_image_locations` or from the Python index.
 - **`read_parquet_image` changed files:** it keeps no size or modification time of the file. Old
   numbers on a changed file give an error or, without compression, other bytes.
-- **`parquet_image_locations` pages:** it reads data pages of version 1 with `PLAIN` values, and
-  dictionary pages. Images in version 2 data pages have no row. A Snappy page that cannot be split
-  into 64 KiB fragments is read whole. It uses one thread and reads files one after another. A footer
+- **`parquet_image_locations` pages:** it reads data pages of version 1 and version 2 with `PLAIN`
+  values, and dictionary pages. pyarrow 27 and later write version 2 by default. A version 2 writer
+  keeps a page as it is when compression does not shrink it (random bytes, such as JPEG data); the
+  `codec` of the images in such a page is `UNCOMPRESSED`, even in a Snappy file. A Snappy page that cannot be split into 64 KiB fragments is read whole. It uses one thread and reads files one after another. A footer
   over 64 MB and an encrypted file are errors.
 - **Availability:** `read_parquet_image` and `parquet_image_locations` are not in the community
   release yet; build them locally.
