@@ -15,6 +15,9 @@ test/data/e.jpeg	trainedAlgorithmicMedia
 test/data/metadata/ai_xmp_attribute.jpg	trainedAlgorithmicMedia
 test/data/metadata/ai_xmp_element.jpg	compositeWithTrainedAlgorithmicMedia
 test/data/metadata/c2pa_created.jpg	algorithmicMedia
+test/data/metadata/heic_ai.heic	trainedAlgorithmicMedia
+test/data/metadata/heic_c2pa.heic	algorithmicMedia
+test/data/metadata/heic_idat.heic	digitalCapture
 test/data/metadata/png_c2pa.png	algorithmicMedia
 test/data/metadata/png_xmp.png	trainedAlgorithmicMedia
 
@@ -34,4 +37,5 @@ ORDER BY filename;
 test/data/e.jpeg
 test/data/metadata/ai_xmp_attribute.jpg
 test/data/metadata/ai_xmp_element.jpg
+test/data/metadata/heic_ai.heic
 test/data/metadata/png_xmp.png

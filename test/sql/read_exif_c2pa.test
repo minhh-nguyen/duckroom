@@ -15,6 +15,8 @@ SELECT filename, has_c2pa, generator FROM read_exif('test/data/**/*') WHERE has_
 test/data/e.jpeg	true	Google C2PA Core Generator Library
 test/data/metadata/c2pa_created.jpg	true	make_test_images
 test/data/metadata/c2pa_edited.jpg	true	make_test_images
+test/data/metadata/heic_c2pa.heic	true	make_test_images
+test/data/metadata/heic_meta_last.heic	true	late_tool/1.0
 test/data/metadata/png_c2pa.png	true	make_test_images
 
 # JPEG and PNG files without a manifest get false and no generator, even when XMP says the

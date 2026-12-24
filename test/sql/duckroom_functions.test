@@ -5,12 +5,14 @@
 require duckroom
 
 query TTTT
-SELECT function_name, function_type, description LIKE 'Re%', len(examples)
+SELECT function_name, function_type, len(description) > 0, len(examples)
 FROM duckdb_functions()
-WHERE function_name IN ('read_exif', 'image_metadata', 'read_varint', 'read_parquet_image')
+WHERE function_name IN ('read_exif', 'image_metadata', 'read_varint', 'read_parquet_image',
+                        'parquet_image_locations')
 ORDER BY function_name;
 ----
 image_metadata	scalar	true	1
+parquet_image_locations	table	true	1
 read_exif	table	true	1
 read_parquet_image	scalar	true	1
 read_varint	scalar	true	1

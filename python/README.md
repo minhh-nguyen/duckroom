@@ -60,7 +60,7 @@ print(photos.sort_by("taken_at").select(["filename", "device", "taken_at"]).to_p
 
 `read_exif()` takes a file, a folder pattern or a glob, and returns a `pyarrow.Table` with one row
 per file: `filename`, `size` and the metadata columns. It reads only the file headers, so a file
-that is not a JPEG or PNG gets `format = NULL`. The columns are the ones of the SQL function, in
+that is not a JPEG, PNG or HEIC gets `format = NULL`. The columns are the ones of the SQL function, in
 [docs/reference.md](https://github.com/minhh-nguyen/duckroom/blob/main/docs/reference.md#read_exif).
 
 - Rows come in no fixed order: sort the table when the order matters.
@@ -94,7 +94,7 @@ print(report.width)    # 114..3264 (median 500)
 
 What it does not tell you:
 
-- `format_null` counts every image that is not a JPEG or PNG. It can be a good WebP or a broken file.
+- `format_null` counts every image that is not a JPEG, PNG or HEIC. It can be a good WebP or a broken file.
 - An image cut off in the middle of its pixels has a valid header, so it is not reported.
 - `duplicates` and `leakage` find byte-identical copies only, not resized or re-encoded ones.
 - `declared_ai_*` counts labels that the files declare. It does not detect AI images.
@@ -106,11 +106,11 @@ images = duckroom.index("pet/data")
 ```
 
 `index()` scans the original parquet files once and returns an in-memory `Selection`: a
-`pyarrow.Table` with one row per image plus the paths and codecs of the original files. The table has
+`pyarrow.Table` with one row per image plus the paths of the original files. The table has
 `id`, `file`, `split`, the label column (if there is one), `size`, `md5`, `width`, `height`, `format`,
-`device` and `source_type`. Four more columns say where the image lies in its original file:
-`read_offset`, `read_length`, `raw_length` and `skip`. It keeps no image bytes, and it writes no file
-to disk. Every split goes into the same index.
+`device` and `source_type`. Five more columns say where the image lies in its original file:
+`codec`, `read_offset`, `read_length`, `raw_length` and `skip`. It keeps no image bytes, and it writes
+no file to disk. Every split goes into the same index.
 
 Pass `image=`, `label=` or `classes=` when the columns or class names found automatically are wrong.
 
@@ -202,7 +202,8 @@ Conditions of `filter()`: `split`, `label`, `min_width`, `min_height`, `min_size
 the in-memory index holds the place of each image, and `fetch()` reads only the bytes around it from
 the original file. `read_offset` is `NULL` in the index for an image that cannot be read this way,
 for example in a zstd file. Such an image is read through DuckDB, which returns the same bytes but
-is slower.
+is slower. `codec` says how the bytes of each image are compressed; it can differ inside one file,
+because a writer may store one page uncompressed when compression does not shrink it.
 
 On the three datasets below, every image read this way was byte-identical to the one DuckDB reads.
 

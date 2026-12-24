@@ -262,7 +262,8 @@ Done when: every fragment decompresses alone, and together they equal the whole 
 
 A PLAIN value is a 4-byte length, then the bytes. Two places hold images: **dictionary pages** (most
 images in our files are there) and PLAIN data pages. A v1 data page starts with definition levels,
-which must be skipped. To match a row with its image, compare md5 values: DuckDB gives the md5 of each
+which must be skipped. A v2 data page keeps its levels uncompressed before the values (the header
+gives their length), and a writer may store the whole page uncompressed. To match a row with its image, compare md5 values: DuckDB gives the md5 of each
 row, so the dictionary indices do not have to be decoded.
 
 Done when: every non-null row has a position.
@@ -307,6 +308,8 @@ Add a table function to the extension and call it from `index()`. Check every of
 buffer size. The Python version is the reference. The first C++ piece is in place: the scalar
 function `read_varint(blob, offset)` and its `ReadVarint` / `ZigzagDecode` helpers in
 `src/parquet_pages.cpp`.
+
+For SQL users, `parquet_image_locations()` now finds the places in C++. `index()` does not call it yet.
 
 ## Risks
 

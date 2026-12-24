@@ -3,13 +3,15 @@
 #include "duckdb.hpp"
 #include "duckdb/function/table_function.hpp"
 
+#include <functional>
+
 namespace duckdb {
 
 // Detects the image format from the first bytes of a file (its "magic bytes").
-// Returns "jpeg" or "png", or an empty string when the format is unknown.
+// Returns "jpeg", "png" or "heic", or an empty string when the format is unknown.
 string DetectFormat(const uint8_t *data, idx_t size);
 
-// What one pass over the metadata of a JPEG or PNG file can tell. Text fields are empty when not found.
+// What one pass over the metadata of an image file can tell. Text fields are empty when not found.
 struct ImageMetadata {
 	//! EXIF Make (0x010F): who made the camera, e.g. "Apple", "NIKON CORPORATION"
 	string make;
@@ -29,7 +31,8 @@ struct ImageMetadata {
 	//! EXIF GPS altitude in meters, below sea level negative; only set when has_altitude
 	bool has_altitude = false;
 	double altitude = 0;
-	//! Image size in pixels, from the JPEG SOF segment or the PNG IHDR chunk; 0 when not found
+	//! Image size in pixels, from the JPEG SOF segment, the PNG IHDR chunk or the HEIC
+	//! ispe property of the primary image; 0 when not found
 	uint32_t width = 0;
 	uint32_t height = 0;
 	//! EXIF Orientation (0x0112): 1 to 8, how to turn the image to show it upright; 0 when not found
@@ -52,7 +55,7 @@ struct ImageMetadata {
 	//! EXIF Software (0x0131): the program that wrote the file, e.g. "Adobe Photoshop 24.1"
 	string software;
 	//! true when the file carries a C2PA manifest store (Content Credentials): APP11 segments in a
-	//! JPEG, a caBX chunk in a PNG
+	//! JPEG, a caBX chunk in a PNG, a uuid box in a HEIC
 	bool has_c2pa = false;
 	//! IPTC digital source type, e.g. "trainedAlgorithmicMedia" for AI-generated images. Taken from
 	//! the C2PA manifest, else from XMP. Read as written in the file: the C2PA signature is not checked.
@@ -73,5 +76,15 @@ bool ReadJpegMetadata(const uint8_t *data, idx_t size, ImageMetadata &result);
 // image data chunk (IDAT). Returns false when `data` is not a PNG. Never reads outside
 // data[0, size), so damaged files are safe.
 bool ReadPngMetadata(const uint8_t *data, idx_t size, ImageMetadata &result);
+
+//! Copies the bytes [offset, offset + length) of a file into `out`. Only called for ranges inside the file.
+using ReadFileRange = std::function<void(idx_t offset, idx_t length, uint8_t *out)>;
+
+// Reads the EXIF and XMP items, the image size and the C2PA store of a HEIC file (heif_reader.cpp).
+// `data` holds the first `size` of its `file_size` bytes; `read_range` reads what lies past them and
+// is empty when `data` is the whole image. Returns false when `data` is not HEIC. Never reads outside
+// data[0, size), so damaged files are safe.
+bool ReadHeifMetadata(const uint8_t *data, idx_t size, idx_t file_size, const ReadFileRange &read_range,
+                      ImageMetadata &result);
 
 } // namespace duckdb

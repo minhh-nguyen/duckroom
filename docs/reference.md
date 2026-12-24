@@ -1,6 +1,6 @@
 # Reference
 
-duckroom registers four SQL functions. Load the extension first (`INSTALL duckroom FROM community; LOAD duckroom;`,
+duckroom registers five SQL functions. Load the extension first (`INSTALL duckroom FROM community; LOAD duckroom;`,
 DuckDB v2.0.1; see [development.md](development.md) for a local build).
 
 | Function                    | Kind   | Input                         | Returns                                     |
@@ -9,6 +9,7 @@ DuckDB v2.0.1; see [development.md](development.md) for a local build).
 | `image_metadata(blob)`      | scalar | image bytes in a `BLOB`       | the same columns as one `STRUCT`            |
 | `read_varint(blob, offset)` | scalar | a `BLOB` and a 0-based offset | one unsigned varint as `UBIGINT`, or `NULL` |
 | `read_parquet_image(...)`   | scalar | file, codec and byte range    | the image bytes as a `BLOB`, see below      |
+| `parquet_image_locations(pattern, column)` | table | a path or glob and a column | one row per image: where it lies, see below |
 
 `duckdb_functions()` lists a description and an example for each.
 
@@ -21,7 +22,7 @@ DuckDB v2.0.1; see [development.md](development.md) for a local build).
 | `filename`          | `VARCHAR`   | path of the file, as matched                                                                                   |
 | `size`              | `BIGINT`    | file size in bytes                                                                                             |
 | `format`            | `VARCHAR`   | `jpeg` or `png`, detected from the first bytes; `NULL` for any other file                                      |
-| `width`, `height`   | `INTEGER`   | pixels, from the JPEG `SOF` segment or the PNG `IHDR` chunk                                                    |
+| `width`, `height`   | `INTEGER`   | pixels, from JPEG `SOF`, PNG `IHDR` or the HEIC `ispe` of the primary image                                                    |
 | `orientation`       | `INTEGER`   | EXIF `Orientation`, 1 to 8 (1 as stored, 6 turn 90° clockwise, 8 counter-clockwise, 3 turn 180°)               |
 | `brand`             | `VARCHAR`   | camera maker, EXIF `Make`, e.g. `Apple`                                                                        |
 | `device`            | `VARCHAR`   | camera model, EXIF `Model`, e.g. `iPhone 11`                                                                   |
@@ -41,7 +42,7 @@ DuckDB v2.0.1; see [development.md](development.md) for a local build).
 | `title`             | `VARCHAR`   | XMP `dc:title`, default language                                                                               |
 | `author`            | `VARCHAR`   | first XMP `dc:creator`                                                                                         |
 | `keywords`          | `VARCHAR[]` | XMP `dc:subject`, e.g. `[lake, sunset]`                                                                        |
-| `has_c2pa`          | `BOOLEAN`   | the file carries a C2PA manifest (not verified); `false` for a JPEG or PNG without one; `NULL` for other files |
+| `has_c2pa`          | `BOOLEAN`   | the file carries a C2PA manifest (not verified); `false` for a JPEG, PNG or HEIC without one; `NULL` for other files |
 | `source_type`       | `VARCHAR`   | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`               |
 | `generator`         | `VARCHAR`   | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`                               |
 
@@ -108,8 +109,14 @@ Tips for your own photos:
   `photo.jpeg`, and `*.{jpg,jpeg}` finds nothing. Read `**/*` and filter on `format = 'jpeg'`.
 - `*` also matches hidden files such as `.DS_Store`: they get `format = NULL`, so add
   `WHERE format IS NOT NULL` to keep only images.
-- **iPhones save HEIC by default.** HEIC is not supported yet (`format = NULL`). Photos exported as
-  JPEG, or taken with _Settings → Camera → Formats → Most Compatible_, work.
+- **iPhones save HEIC by default.** `*.jpg` misses those files; read `**/*` and filter on
+  `format IN ('jpeg', 'heic')`. HEIC is not in the community release yet; build it locally. For
+  example, the iPhone-style test photo:
+
+  ```sql
+  SELECT format, lens, taken_at, latitude, width, height
+  FROM read_exif('test/data/metadata/heic_camera.heic');
+  ```
 - macOS may block the terminal from reading some folders, such as the Photos library. Allow your
   terminal app under _System Settings → Privacy & Security_.
 
@@ -145,17 +152,64 @@ It returns `NULL` when `blob` or `offset` is `NULL`, `offset` is negative or at 
 `blob`, the bytes end before the varint does, or the value does not fit in 64 bits (more than 10
 bytes, or a 10th byte above `0x01`).
 
+## `parquet_image_locations`
+
+`parquet_image_locations(pattern, column)` lists where each image of a `BLOB` column lies in the
+parquet files matching a path or glob. `column` is the path in the parquet schema: `content` for a
+plain `BLOB` column, `image.bytes` for the image struct of Hugging Face datasets. It reads the footer
+and the pages of that column once; keep the result in a table to read images again later.
+
+| Column        | Type      | Meaning                                                       |
+| ------------- | --------- | ------------------------------------------------------------- |
+| `filename`    | `VARCHAR` | the parquet file                                              |
+| `codec`       | `VARCHAR` | the compression of the page, such as `SNAPPY` or `ZSTD`       |
+| `md5`         | `VARCHAR` | md5 of the image bytes, as `md5(column)` gives it             |
+| `read_offset` | `BIGINT`  | where to start reading the file                               |
+| `read_length` | `BIGINT`  | how many bytes to read                                        |
+| `raw_length`  | `BIGINT`  | how many bytes they give after decompression                  |
+| `skip`        | `BIGINT`  | where the image starts in those bytes                         |
+| `size`        | `BIGINT`  | length of the image                                           |
+
+Join on `md5` to pick images by the other columns of the file, then read only those:
+
+```sql
+COPY (SELECT i AS label, repeat('image ' || i, 100)::BLOB AS content FROM range(1000) t(i))
+TO 'demo.parquet';
+
+CREATE TABLE places AS SELECT * FROM parquet_image_locations('demo.parquet', 'content');
+
+CREATE TABLE wanted AS
+SELECT md5(content) AS md5 FROM read_parquet('demo.parquet') WHERE label = 7;
+
+SELECT read_parquet_image(filename, codec, read_offset, read_length, raw_length, skip, size) AS content
+FROM places JOIN wanted USING (md5);
+```
+
+- Images with the same bytes in one file give one row. The same image in two files gives a row for each.
+- `NULL` images have no row, and neither do images in pages it does not read (see the limitations).
+  Compare `count(*)` with `count(DISTINCT md5(column))` to see whether some are missing.
+- It does not know that a file changed later: build the table again after changing a file.
+- A missing column, a column that is not a `BLOB` or lies in a list, `LZO` compression, or a damaged
+  file is an error.
+
 ## `read_parquet_image`
 
 `read_parquet_image(file, codec, read_offset, read_length, raw_length, skip, size)` reads
-`read_length` bytes of `file` from `read_offset`, decompresses them when `codec` is `SNAPPY`
-(`raw_length` is the length they give), and returns the `size` bytes from position `skip`. With
-`UNCOMPRESSED`, `raw_length` must equal `read_length`. `read_offset`, `read_length`, `raw_length`, `skip`
-and `size` are the columns of the [Python index](../python/README.md#index) of the same names.
+`read_length` bytes of `file` from `read_offset`, decompresses them with `codec`, and returns the
+`size` bytes from position `skip`. `raw_length` is the length the bytes give after decompression; with
+`UNCOMPRESSED` it must equal `read_length`. `read_offset`, `read_length`, `raw_length`, `skip` and
+`size` are the columns of [`parquet_image_locations`](#parquet_image_locations) and of the
+[Python index](../python/README.md#index) of the same names.
+
+`codec` is the parquet compression of the column: `UNCOMPRESSED`, `SNAPPY`, `GZIP`, `BROTLI`, `LZ4`,
+`LZ4_RAW` or `ZSTD`. How much is read depends on it. Snappy compresses every 64 KiB on its own, and
+uncompressed bytes need no decompression, so only the part around the image is read. The other
+methods write a page as one stream: the whole page is read and decompressed. Rows that follow each
+other and name the same range share that work.
 
 - `NULL` in any argument gives `NULL`.
 - A negative number, another codec, a range past the end of the file, or data that is not the
-  Snappy range described is an error.
+  range described is an error.
 - It cannot know that a file changed: if the numbers are old, an uncompressed range returns other
   bytes without an error.
 - It is not in the community release yet: use a [local build](development.md).
@@ -184,7 +238,7 @@ blob = con.execute(
     "SELECT read_parquet_image(?, ?, ?, ?, ?, ?, ?)",
     [
         images.files[row["file"]],
-        images.codecs[row["file"]],
+        row["codec"],
         row["read_offset"],
         row["read_length"],
         row["raw_length"],
@@ -211,21 +265,29 @@ import duckdb; duckdb.sql("SELECT device, count(*) FROM photos GROUP BY device")
 
 ## Limitations
 
-- **Formats:** JPEG and PNG. WebP, HEIC and others give `format = NULL` and `NULL` metadata.
+- **Formats:** JPEG, PNG and HEIC. WebP, AVIF and others give `format = NULL` and `NULL` metadata.
+- **HEIC:** `width` and `height` are the stored size, and `orientation` is the EXIF tag only: a
+  rotation given just by the HEIF `irot` property is not reported. Compressed XMP items are skipped.
 - **Fields:** the columns above only. Other EXIF tags, IPTC IIM records and other XMP properties are
   not read. A GPS position without its N/S or E/W tag gives `NULL`. XMP is searched as text: it
   expects the usual `dc:` and `rdf:` prefixes and decodes only the five XML entities such as
-  `&amp;`; compressed XMP in PNG is skipped. `taken_at_utc` needs an offset tag, so photos from
+  `&amp;`; compressed XMP in PNG and HEIC is skipped. `taken_at_utc` needs an offset tag, so photos from
   older cameras get `NULL`.
-- **Where metadata is read:** only before the image data (JPEG `SOS`, PNG `IDAT`) and within the
-  first 4 MB of a file. Metadata after the image, such as in `png_exif_after_idat.png`, is not
-  read. `image_metadata` has the whole `BLOB` and no 4 MB limit.
-- **`read_parquet_image` compression:** only `SNAPPY` and `UNCOMPRESSED`. `ZSTD`, `GZIP`, `LZ4` and
-  other codecs are an error; read those images with `read_parquet`, or with `fetch()` in Python,
-  which does so for you.
-- **`read_parquet_image` ranges:** it does not find the image itself. The numbers must come from an
-  index, today only the Python `index()`. A Snappy range must decompress on its own, which the C++
-  Snappy library allows for every 64 KB but the Snappy format does not promise.
+- **Where metadata is read:** in JPEG and PNG, only before the image data (JPEG `SOS`, PNG `IDAT`)
+  and within the first 4 MB of a file. Metadata after the image, such as in
+  `png_exif_after_idat.png`, is not read. HEIC metadata can lie anywhere in the file: only the
+  ranges that hold it are read, at most 4 MB of them (and 4 MB for C2PA). `image_metadata` has the
+  whole `BLOB` and no 4 MB limit on what it reads from it.
+- **`read_parquet_image` compression:** `LZO` is not supported. Only `SNAPPY` and `UNCOMPRESSED` read
+  less than a whole page; with the others, one image costs one page.
+- **`read_parquet_image` ranges:** it does not find the image itself. The numbers come from
+  `parquet_image_locations` or from the Python index.
 - **`read_parquet_image` changed files:** it keeps no size or modification time of the file. Old
   numbers on a changed file give an error or, without compression, other bytes.
-- **`read_parquet_image` availability:** not in the community release yet; build it locally.
+- **`parquet_image_locations` pages:** it reads data pages of version 1 and version 2 with `PLAIN`
+  values, and dictionary pages. pyarrow 27 and later write version 2 by default. A version 2 writer
+  keeps a page as it is when compression does not shrink it (random bytes, such as JPEG data); the
+  `codec` of the images in such a page is `UNCOMPRESSED`, even in a Snappy file. A Snappy page that cannot be split into 64 KiB fragments is read whole. It uses one thread and reads files one after another. A footer
+  over 64 MB and an encrypted file are errors.
+- **Availability:** `read_parquet_image` and `parquet_image_locations` are not in the community
+  release yet; build them locally.

@@ -1,0 +1,150 @@
+# name: test/sql/parquet_image_locations.test
+# description: parquet_image_locations finds the byte range of every image, for read_parquet_image
+# group: [sql]
+
+require duckroom
+
+require parquet
+
+# 3000 values of 0 to 390 bytes, more than one 64 KiB Snappy fragment, with NULLs, empty values and
+# repeated values.
+statement ok
+CREATE TABLE source AS
+SELECT i AS id,
+       CASE WHEN i % 7 = 0 THEN NULL
+            WHEN i % 11 = 0 THEN ''::BLOB
+            ELSE repeat(md5((i % 2000)::VARCHAR), i % 13)::BLOB END AS content
+FROM range(3000) t(i);
+
+statement ok
+COPY source TO '{TEST_DIR}/snappy.parquet' (FORMAT PARQUET, COMPRESSION SNAPPY, ROW_GROUP_SIZE 2048);
+
+statement ok
+COPY source TO '{TEST_DIR}/plain.parquet' (FORMAT PARQUET, COMPRESSION UNCOMPRESSED);
+
+# Every value that is not NULL or empty is found, and read_parquet_image returns its bytes.
+foreach name snappy plain
+
+query II
+WITH places AS (
+    SELECT * FROM parquet_image_locations('{TEST_DIR}/{name}.parquet', 'content')
+)
+SELECT count(*),
+       count(*) FILTER (read_parquet_image(filename, codec, read_offset, read_length, raw_length, skip, size)
+                        = content)
+FROM (SELECT DISTINCT content FROM source WHERE octet_length(content) > 0) JOIN places ON md5 = md5(content)
+----
+2157	2157
+
+endloop
+
+# Equal values share one row.
+query I
+SELECT count(*) - count(DISTINCT md5) FROM parquet_image_locations('{TEST_DIR}/snappy.parquet', 'content')
+----
+0
+
+query T
+SELECT DISTINCT codec FROM parquet_image_locations('{TEST_DIR}/plain.parquet', 'content')
+----
+UNCOMPRESSED
+
+# A struct like the Hugging Face image column, with a NULL struct and a NULL field.
+statement ok
+COPY (SELECT * FROM (VALUES ({'bytes': 'first'::BLOB, 'path': 'a'}), (NULL), ({'bytes': NULL, 'path': 'b'}),
+                            ({'bytes': 'second'::BLOB, 'path': NULL})) t(image))
+TO '{TEST_DIR}/struct.parquet' (FORMAT PARQUET);
+
+query TI
+SELECT decode(read_parquet_image(filename, codec, read_offset, read_length, raw_length, skip, size)), size
+FROM parquet_image_locations('{TEST_DIR}/struct.parquet', 'image.bytes')
+ORDER BY 1
+----
+first	5
+second	6
+
+# A glob gives the rows of every file, each with its own filename.
+query I
+SELECT count(DISTINCT filename) FROM parquet_image_locations('{TEST_DIR}/[ps][ln]a*.parquet', 'content')
+----
+2
+
+statement ok
+COPY (SELECT 'x'::BLOB AS content WHERE false) TO '{TEST_DIR}/empty.parquet' (FORMAT PARQUET);
+
+query I
+SELECT count(*) FROM parquet_image_locations('{TEST_DIR}/empty.parquet', 'content')
+----
+0
+
+statement error
+SELECT * FROM parquet_image_locations('{TEST_DIR}/struct.parquet', 'image')
+----
+no column 'image'
+
+statement error
+SELECT * FROM parquet_image_locations('{TEST_DIR}/snappy.parquet', 'id')
+----
+is not a BLOB
+
+statement ok
+COPY (SELECT ['x'::BLOB] AS content) TO '{TEST_DIR}/list.parquet' (FORMAT PARQUET);
+
+statement error
+SELECT * FROM parquet_image_locations('{TEST_DIR}/list.parquet', 'content.list.element')
+----
+is not a BLOB
+
+# The other methods have no parts: a location names the whole page.
+foreach codec GZIP BROTLI ZSTD LZ4_RAW
+
+statement ok
+COPY source TO '{TEST_DIR}/{codec}.parquet' (FORMAT PARQUET, COMPRESSION {codec}, ROW_GROUP_SIZE 2048);
+
+query III
+WITH places AS (
+    SELECT * FROM parquet_image_locations('{TEST_DIR}/{codec}.parquet', 'content')
+)
+SELECT bool_and(codec = '{codec}'), count(*),
+       count(*) FILTER (read_parquet_image(filename, codec, read_offset, read_length, raw_length, skip, size)
+                        = content)
+FROM (SELECT DISTINCT content FROM source WHERE octet_length(content) > 0) JOIN places ON md5 = md5(content)
+----
+true	2157	2157
+
+endloop
+
+statement ok
+COPY (SELECT 'not a parquet file at all'::BLOB) TO '{TEST_DIR}/junk.parquet' (FORMAT BLOB);
+
+statement error
+SELECT * FROM parquet_image_locations('{TEST_DIR}/junk.parquet', 'content')
+----
+there is no parquet data
+
+# The footer length points at bytes that are not a footer.
+statement ok
+COPY (SELECT 'PAR1\xFF\xFF\xFF\xFF\x04\x00\x00\x00PAR1'::BLOB) TO '{TEST_DIR}/bad_footer.parquet' (FORMAT BLOB);
+
+statement error
+SELECT * FROM parquet_image_locations('{TEST_DIR}/bad_footer.parquet', 'content')
+----
+the footer is damaged
+
+statement error
+SELECT * FROM parquet_image_locations('{TEST_DIR}/snappy.parquet', NULL)
+----
+must not be NULL
+
+statement error
+SELECT * FROM parquet_image_locations('{TEST_DIR}/no_such_*.parquet', 'content')
+----
+No files found
+
+statement ok
+SET enable_external_access = false;
+
+statement error
+SELECT * FROM parquet_image_locations('{TEST_DIR}/snappy.parquet', 'content')
+----
+disabled by configuration

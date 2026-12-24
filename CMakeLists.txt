@@ -14,8 +14,12 @@ set(CMAKE_CXX_STANDARD
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include_directories(src/include)
-# Snappy comes with DuckDB, but a loadable extension does not get its symbols.
-include_directories(duckdb/third_party/snappy)
+# The compression libraries come with DuckDB, but a loadable extension does not
+# get their symbols.
+include_directories(
+  duckdb/third_party/snappy duckdb/third_party/lz4 duckdb/third_party/miniz
+  duckdb/third_party/zstd/include duckdb/third_party/brotli/include)
+set(BROTLI_DIR duckdb/third_party/brotli)
 
 set(EXTENSION_SOURCES
     src/duckroom_extension.cpp
@@ -24,16 +28,33 @@ set(EXTENSION_SOURCES
     src/tiff_reader.cpp
     src/xmp_reader.cpp
     src/c2pa_reader.cpp
+    src/heif_reader.cpp
     src/metadata_columns.cpp
     src/image_metadata.cpp
     src/parquet_pages.cpp
     src/read_varint.cpp
     src/read_parquet_image.cpp
+    src/parquet_image_locations.cpp
+    src/page_codec.cpp
     duckdb/third_party/snappy/snappy.cc
-    duckdb/third_party/snappy/snappy-sinksource.cc)
+    duckdb/third_party/snappy/snappy-sinksource.cc
+    duckdb/third_party/lz4/lz4.cpp
+    ${BROTLI_DIR}/common/constants.cpp
+    ${BROTLI_DIR}/common/context.cpp
+    ${BROTLI_DIR}/common/dictionary.cpp
+    ${BROTLI_DIR}/common/platform.cpp
+    ${BROTLI_DIR}/common/shared_dictionary.cpp
+    ${BROTLI_DIR}/common/transform.cpp
+    ${BROTLI_DIR}/dec/bit_reader.cpp
+    ${BROTLI_DIR}/dec/decode.cpp
+    ${BROTLI_DIR}/dec/huffman.cpp
+    ${BROTLI_DIR}/dec/state.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
+# As the parquet extension does; DuckDB itself already holds these for a static
+# build.
+target_link_libraries(${LOADABLE_EXTENSION_NAME} duckdb_zstd duckdb_miniz)
 
 install(
   TARGETS ${EXTENSION_NAME}

@@ -39,9 +39,9 @@ class AuditReport:
     dimensions: int  # number of different width x height pairs
     missing_image: int  # no bytes stored in the row
     format_null: (
-        int  # bytes that are not a JPEG or PNG: another format, or not an image
+        int  # bytes that are not a JPEG, PNG or HEIC: another format, or not an image
     )
-    width_null: int  # a JPEG or PNG whose header has no readable size
+    width_null: int  # a JPEG, PNG or HEIC whose header has no readable size
     duplicates: int  # rows that repeat the exact bytes of another row in the same split
     leakage: dict[str, int]  # "train/test" -> images with the same bytes in both splits
     with_camera: int

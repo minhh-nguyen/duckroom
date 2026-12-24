@@ -79,7 +79,7 @@ def build_index(
             )
         # Taken before the files are read, so a change during the scan is noticed.
         stamps = tuple(file_stamp(file) for file in source.files)
-        table, bases, codecs = build_table(con, source)
+        table, bases = build_table(con, source)
     finally:
         con.close()
     return Selection(
@@ -91,20 +91,18 @@ def build_index(
         files=tuple(source.files),
         stamps=stamps,
         bases=tuple(bases),
-        codecs=tuple(codecs),
         image_sql=source.image_sql,
     )
 
 
 def build_table(
     con: duckdb.DuckDBPyConnection, source: Source
-) -> tuple[pa.Table, list[int], list[str]]:
+) -> tuple[pa.Table, list[int]]:
     """Run one query over every file and return its rows as an Arrow table."""
     branches: list[str] = []
     params: list[object] = []
     base = 0
     bases: list[int] = []
-    codecs: list[str] = []
     places: list[tuple[int, str, Location]] = []
     for number, (file, split) in enumerate(source.files.items()):
         # Each file gets its own SELECT: its rows start at base, and its number is a constant.
@@ -113,8 +111,7 @@ def build_table(
         bases.append(base)
         rows = con.execute("SELECT count(*) FROM read_parquet(?)", [file]).fetchall()
         base += cast(int, rows[0][0])
-        codec, found = locate(file, source.image_path)
-        codecs.append(codec)
+        found = locate(file, source.image_path)
         places.extend((number, md5, place) for md5, place in found.items())
 
     label = label_column_sql(source)
@@ -133,7 +130,7 @@ def build_table(
     """
     _ = con.register("places", places_table(places))
     table = cast(pa.Table, con.sql(query, params=params).to_arrow_table())
-    return table, bases, codecs
+    return table, bases
 
 
 def places_table(places: list[tuple[int, str, Location]]) -> pa.Table:
@@ -143,7 +140,11 @@ def places_table(places: list[tuple[int, str, Location]]) -> pa.Table:
         "md5": pa.array([md5 for _, md5, _ in places], pa.string()),
     }
     for field, name in enumerate(Location._fields):
-        columns[name] = pa.array([place[field] for _, _, place in places], pa.int64())
+        values = [place[field] for _, _, place in places]
+        if name == "codec":
+            columns[name] = pa.array(values, pa.string())
+        else:
+            columns[name] = pa.array(values, pa.int64())
     return pa.table(columns)
 
 

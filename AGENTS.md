@@ -46,7 +46,10 @@ README.md is the entry page; `docs/reference.md` lists the columns and the limit
 - `read_varint(blob, offset)` is a scalar function over a BLOB and a 0-based `BIGINT` offset; it
   returns `UBIGINT` or `NULL` for an out-of-range offset or invalid varint. `ReadVarint` and
   `ZigzagDecode` live in `src/parquet_pages.cpp`.
-- The parsers (`src/exif_parser.cpp`, `tiff_reader.cpp`, `xmp_reader.cpp`, `c2pa_reader.cpp`) and
+- `parquet_image_locations(pattern, column)` gives the arguments of `read_parquet_image`. It does what
+  `python/duckroom/pages.py` does: change both together (`python/tests/test_locations.py` compares them). C++ also reads compressions
+  other than Snappy. A new compression method is a `PageCodec` subclass in `src/page_codec.cpp`.
+- The parsers (`src/exif_parser.cpp`, `tiff_reader.cpp`, `xmp_reader.cpp`, `c2pa_reader.cpp`, `heif_reader.cpp`) and
   the varint helpers work on a byte buffer only and must never read outside it: check every offset
   against the size.
 - Python: annotate every function signature with types and keep it black-formatted. CI's format

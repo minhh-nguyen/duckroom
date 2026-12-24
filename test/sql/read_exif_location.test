@@ -13,6 +13,9 @@ SELECT filename, round(latitude, 6), round(longitude, 6) FROM read_exif('test/da
 ----
 test/data/metadata/gps_north_east.jpg	21.028333	105.854333
 test/data/metadata/gps_south_west.jpg	-22.9	-43.18
+test/data/metadata/heic_c2pa.heic	31.5	35.5
+test/data/metadata/heic_camera.heic	31.5	35.5
+test/data/metadata/heic_gps.heic	-22.9	-43.18
 test/data/metadata/tags_camera.jpg	31.5	35.5
 
 # gps_no_fix.jpg has denominators of 0, written by some devices without a position fix

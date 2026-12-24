@@ -1,5 +1,5 @@
 #include "read_parquet_image.hpp"
-#include "parquet_pages.hpp"
+#include "page_codec.hpp"
 
 #include "duckdb/common/file_system.hpp"
 #include "duckdb/common/string_util.hpp"
@@ -8,9 +8,6 @@
 
 namespace duckdb {
 
-// One Snappy element of 3 bytes writes at most 64 bytes, so no valid data grows this much.
-static constexpr idx_t MAX_SNAPPY_RATIO = 32;
-
 // The arguments of one row, after the checks that need no file.
 struct ImageRange {
 	idx_t read_offset;
@@ -18,7 +15,7 @@ struct ImageRange {
 	idx_t raw_length; // length after decompression
 	idx_t skip;       // the image starts here in the decompressed bytes
 	idx_t size;
-	bool snappy;
+	const PageCodec *codec;
 };
 
 static ImageRange CheckRange(const string &codec, int64_t read_offset, int64_t read_length, int64_t raw_length,
@@ -32,43 +29,68 @@ static ImageRange CheckRange(const string &codec, int64_t read_offset, int64_t r
 	range.raw_length = static_cast<idx_t>(raw_length);
 	range.skip = static_cast<idx_t>(skip);
 	range.size = static_cast<idx_t>(size);
-	range.snappy = StringUtil::CIEquals(codec, "SNAPPY");
-	if (!range.snappy && !StringUtil::CIEquals(codec, "UNCOMPRESSED")) {
-		throw InvalidInputException("read_parquet_image: codec must be SNAPPY or UNCOMPRESSED, not '%s'", codec);
+	range.codec = FindPageCodec(codec);
+	if (!range.codec) {
+		throw InvalidInputException("read_parquet_image: codec must be one of %s, not '%s'", PageCodecNames(), codec);
 	}
 	// Written as a subtraction, so skip + size cannot overflow.
 	if (range.skip > range.raw_length || range.size > range.raw_length - range.skip) {
 		throw InvalidInputException("read_parquet_image: the image ends after the decompressed bytes");
 	}
-	if (!range.snappy && range.raw_length != range.read_length) {
+	if (range.codec->IsStored() && range.raw_length != range.read_length) {
 		throw InvalidInputException("read_parquet_image: without compression raw_length must equal read_length");
 	}
-	// Refuse a wrong raw_length before memory is taken for it. A Snappy length also has 32 bits.
-	if (range.snappy && (range.raw_length > NumericLimits<uint32_t>::Maximum() ||
-	                     range.raw_length / MAX_SNAPPY_RATIO > range.read_length)) {
+	// Refuse a wrong raw_length before memory is taken for it. A parquet page length also has 32 bits.
+	auto ratio = range.codec->MaxRatio();
+	if (!range.codec->IsStored() && (range.raw_length > NumericLimits<uint32_t>::Maximum() ||
+	                                 (ratio > 0 && range.raw_length / ratio > range.read_length))) {
 		throw InvalidInputException("read_parquet_image: raw_length is too large for read_length");
 	}
 	return range;
 }
 
-// Reads the range from an open file and returns the image in it.
-static Value ReadImageRange(FileHandle &handle, const string &path, const ImageRange &range) {
-	idx_t file_size = handle.GetFileSize();
-	if (range.read_offset > file_size || range.read_length > file_size - range.read_offset) {
-		throw InvalidInputException("read_parquet_image: the range goes past the end of the file '%s'", path);
+// The bytes of the last range that was read. Images of one page follow each other, and with most
+// compression methods each needs the whole page.
+struct LastRange {
+	string path;
+	unique_ptr<FileHandle> handle; // kept open, as the next row often reads the same file
+	ImageRange range {};
+	vector<uint8_t> raw;
+	bool filled = false;
+};
+
+// Returns the image of a range, reading and decompressing only when the row before used other bytes.
+static Value ReadImageRange(FileSystem &fs, const string &path, const ImageRange &range, LastRange &last) {
+	bool same_file = last.handle && path == last.path;
+	if (!same_file) {
+		last.handle = fs.OpenFile(path, FileFlags::FILE_FLAGS_READ);
+		last.path = path;
 	}
-	vector<uint8_t> bytes(range.read_length);
-	if (range.read_length > 0) {
-		handle.Read(bytes.data(), range.read_length, range.read_offset);
-	}
-	if (range.snappy) {
-		vector<uint8_t> raw(range.raw_length);
-		if (!SnappyDecompressRange(bytes.data(), bytes.size(), raw.data(), raw.size())) {
-			throw InvalidInputException("read_parquet_image: corrupt Snappy data, or a wrong range, in '%s'", path);
+	bool same_bytes = same_file && last.filled && last.range.codec == range.codec &&
+	                  last.range.read_offset == range.read_offset && last.range.read_length == range.read_length &&
+	                  last.range.raw_length == range.raw_length;
+	if (!same_bytes) {
+		idx_t file_size = last.handle->GetFileSize();
+		if (range.read_offset > file_size || range.read_length > file_size - range.read_offset) {
+			throw InvalidInputException("read_parquet_image: the range goes past the end of the file '%s'", path);
 		}
-		bytes = std::move(raw);
+		vector<uint8_t> bytes(range.read_length + 1); // never empty: a decompressor must not get a null pointer
+		if (range.read_length > 0) {
+			last.handle->Read(bytes.data(), range.read_length, range.read_offset);
+		}
+		if (range.codec->IsStored()) {
+			last.raw = std::move(bytes);
+		} else {
+			last.raw.resize(range.raw_length + 1);
+			if (!range.codec->DecompressParts(bytes.data(), range.read_length, last.raw.data(), range.raw_length)) {
+				throw InvalidInputException("read_parquet_image: corrupt %s data, or a wrong range, in '%s'",
+				                            range.codec->name, path);
+			}
+		}
+		last.range = range;
+		last.filled = true;
 	}
-	return Value::BLOB(bytes.data() + range.skip, range.size);
+	return Value::BLOB(last.raw.data() + range.skip, range.size);
 }
 
 static void ReadParquetImageFunction(DataChunk &args, ExpressionState &state, Vector &result) {
@@ -81,9 +103,7 @@ static void ReadParquetImageFunction(DataChunk &args, ExpressionState &state, Ve
 	auto sizes = args.data[6].Values<int64_t>();
 	auto &fs = FileSystem::GetFileSystem(state.GetContext());
 
-	// The images of a batch often come from the same file, so it is kept open for the next row.
-	string open_path;
-	unique_ptr<FileHandle> handle;
+	LastRange last;
 	for (idx_t row = 0; row < args.size(); row++) {
 		auto file = files[row];
 		auto codec = codecs[row];
@@ -99,12 +119,7 @@ static void ReadParquetImageFunction(DataChunk &args, ExpressionState &state, Ve
 		}
 		auto range = CheckRange(codec.GetValue().GetString(), read_offset.GetValue(), read_length.GetValue(),
 		                        raw_length.GetValue(), skip.GetValue(), size.GetValue());
-		auto path = file.GetValue().GetString();
-		if (!handle || path != open_path) {
-			handle = fs.OpenFile(path, FileFlags::FILE_FLAGS_READ);
-			open_path = path;
-		}
-		result.SetValue(row, ReadImageRange(*handle, path, range));
+		result.SetValue(row, ReadImageRange(fs, file.GetValue().GetString(), range, last));
 	}
 }
 

@@ -1,7 +1,7 @@
 #pragma once
 
 // Shared by the parsers: helpers that read bytes, and the readers of the metadata blocks found
-// inside JPEG and PNG files (a TIFF block with EXIF tags, an XMP packet, a C2PA manifest).
+// inside image files (a TIFF block with EXIF tags, an XMP packet, a C2PA manifest).
 // Internal to the extension: SQL code uses exif_parser.hpp.
 
 #include "exif_parser.hpp"
@@ -74,6 +74,9 @@ struct Found {
 	string generator_info_name;  // from claim_generator_info
 	string generator_claim_text; // from claim_generator
 };
+
+// exif_parser.cpp: combines what a walk found into `result`; returns true for the parsers.
+bool Finish(ImageMetadata &result, const Found &found);
 
 // tiff_reader.cpp: the EXIF tags of a TIFF block (camera, time, position, exposure).
 void ReadTiffTags(const uint8_t *tiff, idx_t size, ImageMetadata &result);

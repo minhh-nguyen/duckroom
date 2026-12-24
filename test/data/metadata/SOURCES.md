@@ -25,6 +25,15 @@
 | `tags_offset.jpg` | made for this project from `ai_xmp_element.jpg` | only DateTime 2024-01-01 01:00:00 with OffsetTime -05:00 (and an OffsetTimeOriginal +09:00 that must not be used), a flash that did not fire |
 | `tags_xmp.jpg` | made for this project from `ai_xmp_element.jpg` | XMP with dc:title (two languages, `&amp;`), two dc:creator and four dc:subject items, one empty |
 | `tags_xmp.png` | made for this project from `../d.png` | the same XMP in an iTXt chunk |
+| `heic_camera.heic` | made for this project: `sips` (Apple ImageIO) from `tags_camera.jpg`, with ISO written as a SHORT first | EXIF as an `Exif` item, image size in `ispe`, rotation in `irot` |
+| `heic_xmp.heic` | made for this project: `sips` from `tags_xmp.jpg` | XMP as a `mime` item: title, author, keywords |
+| `heic_ai.heic` | made for this project: `sips` from `ai_xmp_attribute.jpg` (which drops the EXIF Software tag) | XMP with `trainedAlgorithmicMedia` |
+| `heic_gps.heic` | made for this project: `sips` from `gps_south_west.jpg` | EXIF GPS position |
+| `heic_c2pa.heic` | made for this project from `heic_camera.heic` and `c2pa_created.jpg` | the C2PA manifest store in a `uuid` box after `ftyp`; its signature does not match this file |
+| `heic_late_exif.heic` | made for this project | the Exif item starts past 64 KB, Model `Late HEIC Cam`, size 4032x3024 |
+| `heic_meta_last.heic` | made for this project | `mdat` first, then `meta` and a small C2PA store, all past 64 KB, Model `Meta Last Cam` |
+| `heic_idat.heic` | made for this project | items in `idat`, one in two extents, 4-byte item ids, the XMP of another image before that of the primary one |
+| `heic_other_xmp.heic` | made for this project | only an XMP item that describes another image |
 
 The two C2PA JPEG files are kept byte for byte as published; `png_c2pa.png` reuses the manifest
 of one of them. Their signatures are not checked by
