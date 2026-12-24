@@ -3,6 +3,10 @@
 Read photo metadata with `read_exif()`. Report what is in a local parquet image dataset, choose
 images with SQL or plain Python, and read them without decoding the others.
 
+> [!NOTE]
+> This page describes the code on `main`. The released package (0.2.1) with the community extension
+> (0.1.0) differs: HEIC files get `format = NULL`, and the index has no `codec` column.
+
 ## Install
 
 You need Python 3.12 or newer. In a virtual environment:
