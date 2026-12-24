@@ -1,7 +1,8 @@
 # Reference
 
-duckroom registers five SQL functions. Load the extension first (`INSTALL duckroom FROM community; LOAD duckroom;`,
-DuckDB v2.0.1; see [development.md](development.md) for a local build).
+duckroom registers five SQL functions. The community release (0.1.0, DuckDB v2.0.1;
+`INSTALL duckroom FROM community; LOAD duckroom;`) has `read_exif` and `image_metadata` only, and
+reads JPEG and PNG files. The other functions and HEIC need a [local build](development.md).
 
 | Function                    | Kind   | Input                         | Returns                                     |
 | --------------------------- | ------ | ----------------------------- | ------------------------------------------- |
@@ -152,6 +153,8 @@ It returns `NULL` when `blob` or `offset` is `NULL`, `offset` is negative or at 
 `blob`, the bytes end before the varint does, or the value does not fit in 64 bits (more than 10
 bytes, or a 10th byte above `0x01`).
 
+`read_varint` is not in the community release yet: use a [local build](development.md).
+
 ## `parquet_image_locations`
 
 `parquet_image_locations(pattern, column)` lists where each image of a `BLOB` column lies in the
@@ -289,5 +292,5 @@ import duckdb; duckdb.sql("SELECT device, count(*) FROM photos GROUP BY device")
   keeps a page as it is when compression does not shrink it (random bytes, such as JPEG data); the
   `codec` of the images in such a page is `UNCOMPRESSED`, even in a Snappy file. A Snappy page that cannot be split into 64 KiB fragments is read whole. It uses one thread and reads files one after another. A footer
   over 64 MB and an encrypted file are errors.
-- **Availability:** `read_parquet_image` and `parquet_image_locations` are not in the community
-  release yet; build them locally.
+- **Availability:** HEIC, `read_varint`, `read_parquet_image` and `parquet_image_locations` are not
+  in the community release yet; build the extension locally.
