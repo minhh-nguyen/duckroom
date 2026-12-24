@@ -47,3 +47,9 @@ test/data/metadata/tags_camera.jpg	-423.5
 test/data/metadata/tags_invalid.jpg	NULL
 test/data/metadata/tags_offset.jpg	NULL
 test/data/metadata/tags_xmp.jpg	NULL
+
+# 0 N, 0 E is what some devices write when they have no position, so it counts as none
+query II
+SELECT latitude, longitude FROM read_exif('test/data/metadata/gps_zero.jpg');
+----
+NULL	NULL

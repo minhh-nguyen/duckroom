@@ -1,5 +1,7 @@
 """Run with DUCKROOM_EXTENSION set to the local build: see the README."""
 
+import os
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -147,3 +149,26 @@ def test_a_failed_pattern_is_not_cached(tmp_path: Path) -> None:
         _ = duckroom.read_exif(pattern)
     _ = (tmp_path / "a.jpg").write_bytes(PHOTO)
     assert duckroom.read_exif(pattern).num_rows == 1
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="chmod does not stop this user from reading a file",
+)
+def test_a_file_without_read_permission_does_not_fail_the_query(
+    tmp_path: Path,
+) -> None:
+    _ = (tmp_path / "good.jpg").write_bytes(PHOTO)
+    locked = tmp_path / "locked.jpg"
+    _ = locked.write_bytes(PHOTO)
+    locked.chmod(0)
+    try:
+        rows = duckroom.read_exif(tmp_path / "*.jpg").sort_by("filename").to_pylist()
+    finally:
+        locked.chmod(0o600)
+    assert [(row["device"], row["format"]) for row in rows] == [
+        ("iPhone 15", "jpeg"),
+        (None, None),
+    ]
+    assert rows[1]["size"] is None
+    assert rows[1]["has_c2pa"] is None

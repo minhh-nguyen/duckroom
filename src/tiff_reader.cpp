@@ -2,7 +2,19 @@
 
 #include "metadata_blocks.hpp"
 
+#include "duckdb/common/types/timestamp.hpp"
+
 namespace duckdb {
+
+bool TryParseExifTime(const string &text, timestamp_t &result) {
+	if (text.size() < 10 || text[4] != ':' || text[7] != ':') {
+		return false;
+	}
+	string iso = text;
+	iso[4] = '-';
+	iso[7] = '-';
+	return Timestamp::TryConvertTimestamp(iso.c_str(), iso.size(), result, false) == TimestampCastResult::SUCCESS;
+}
 
 // Reads an ASCII (type 2) value of an IFD entry into `out`.
 static void ReadAsciiEntry(const uint8_t *tiff, idx_t size, idx_t entry, bool little_endian, string &out) {
@@ -17,9 +29,13 @@ static void ReadAsciiEntry(const uint8_t *tiff, idx_t size, idx_t entry, bool li
 	if (value_offset > size || length > size - value_offset) {
 		return;
 	}
-	// The text ends with a 0 byte; some cameras also pad it with spaces
+	// The text ends at its first 0 byte (what follows is leftover); some cameras also pad it with spaces
 	const uint8_t *text = tiff + value_offset;
-	while (length > 0 && (text[length - 1] == '\0' || text[length - 1] == ' ')) {
+	auto end = static_cast<const uint8_t *>(memchr(text, '\0', length));
+	if (end) {
+		length = static_cast<idx_t>(end - text);
+	}
+	while (length > 0 && text[length - 1] == ' ') {
 		length--;
 	}
 	SetText(text, length, out);
@@ -27,13 +43,16 @@ static void ReadAsciiEntry(const uint8_t *tiff, idx_t size, idx_t entry, bool li
 
 // Tags that are collected over several IFDs before they become fields of ImageMetadata.
 struct TiffTags {
-	string date_time;       // DateTime (0x0132) in IFD0
-	string offset;          // OffsetTime (0x9010): the offset from UTC of DateTime, e.g. "+07:00"
-	string offset_original; // OffsetTimeOriginal (0x9011): the offset from UTC of DateTimeOriginal
-	string latitude_ref;    // "N" or "S"
-	string longitude_ref;   // "E" or "W"
-	double latitude = -1;   // degrees, without a sign; -1 when not found
-	double longitude = -1;  // degrees, without a sign; -1 when not found
+	string date_time_original;  // DateTimeOriginal (0x9003): when the photo was taken
+	string date_time_digitized; // DateTimeDigitized (0x9004): when it was stored, the same for a camera
+	string date_time;           // DateTime (0x0132) in IFD0: when the file was last changed
+	string offset;              // OffsetTime (0x9010): the offset from UTC of DateTime, e.g. "+07:00"
+	string offset_original;     // OffsetTimeOriginal (0x9011): the offset from UTC of DateTimeOriginal
+	string offset_digitized;    // OffsetTimeDigitized (0x9012): the offset from UTC of DateTimeDigitized
+	string latitude_ref;        // "N" or "S"
+	string longitude_ref;       // "E" or "W"
+	double latitude = -1;       // degrees, without a sign; -1 when not found
+	double longitude = -1;      // degrees, without a sign; -1 when not found
 	bool below_sea_level = false;
 	double altitude = -1; // meters, without a sign; -1 when not found
 };
@@ -105,8 +124,10 @@ static void ReadIfd(const uint8_t *tiff, idx_t size, idx_t ifd, bool little_endi
 		}
 		uint16_t tag = ReadU16(tiff, entry, little_endian);
 		if (kind == IfdKind::EXIF) {
-			if (tag == 0x9003) { // DateTimeOriginal: when the photo was taken
-				ReadAsciiEntry(tiff, size, entry, little_endian, result.taken_at);
+			if (tag == 0x9003) {
+				ReadAsciiEntry(tiff, size, entry, little_endian, tags.date_time_original);
+			} else if (tag == 0x9004) {
+				ReadAsciiEntry(tiff, size, entry, little_endian, tags.date_time_digitized);
 			} else if (tag == 0x829A) { // ExposureTime, in seconds
 				ReadRationals(tiff, size, entry, little_endian, 1, &result.exposure_time);
 			} else if (tag == 0x829D) { // FNumber: the aperture, e.g. 1.8 for f/1.8
@@ -119,6 +140,8 @@ static void ReadIfd(const uint8_t *tiff, idx_t size, idx_t ifd, bool little_endi
 				ReadAsciiEntry(tiff, size, entry, little_endian, tags.offset);
 			} else if (tag == 0x9011) {
 				ReadAsciiEntry(tiff, size, entry, little_endian, tags.offset_original);
+			} else if (tag == 0x9012) {
+				ReadAsciiEntry(tiff, size, entry, little_endian, tags.offset_digitized);
 			} else if (tag == 0x920A) { // FocalLength, in millimeters
 				ReadRationals(tiff, size, entry, little_endian, 1, &result.focal_length);
 			} else if (tag == 0xA405) { // FocalLengthIn35mmFilm
@@ -181,20 +204,27 @@ void ReadTiffTags(const uint8_t *tiff, idx_t size, ImageMetadata &result) {
 	}
 	TiffTags tags;
 	ReadIfd(tiff, size, ReadU32(tiff, 4, little_endian), little_endian, IfdKind::IFD0, result, tags);
-	// The capture time is what people search by; the change time is the best guess without it
-	// Each time has its own offset tag: never pair one time with the other's offset
-	if (result.taken_at.empty()) {
-		result.taken_at = tags.date_time;
-		result.taken_at_offset = tags.offset;
-	} else {
-		result.taken_at_offset = tags.offset_original;
+	// The capture time is what people search by; the change time is the best guess without it. A time
+	// that is not valid does not hide the next one. Each time has its own offset tag: never pair one
+	// time with another's offset.
+	const pair<const string &, const string &> times[] = {{tags.date_time_original, tags.offset_original},
+	                                                      {tags.date_time_digitized, tags.offset_digitized},
+	                                                      {tags.date_time, tags.offset}};
+	for (auto &time : times) {
+		timestamp_t parsed;
+		if (TryParseExifTime(time.first, parsed)) {
+			result.taken_at = time.first;
+			result.taken_at_offset = time.second;
+			break;
+		}
 	}
-	// South and west are negative. Without its hemisphere a coordinate could be on either side, and a
-	// value out of range is damaged, so both count as no position.
+	// South and west are negative. Without its hemisphere a coordinate could be on either side, a value
+	// out of range is damaged, and some devices write 0, 0 when they have no position: all count as none.
 	bool north = tags.latitude_ref == "N";
 	bool east = tags.longitude_ref == "E";
 	if ((north || tags.latitude_ref == "S") && (east || tags.longitude_ref == "W") && tags.latitude >= 0 &&
-	    tags.latitude <= 90 && tags.longitude >= 0 && tags.longitude <= 180) {
+	    tags.latitude <= 90 && tags.longitude >= 0 && tags.longitude <= 180 &&
+	    (tags.latitude > 0 || tags.longitude > 0)) {
 		result.has_location = true;
 		result.latitude = north ? tags.latitude : -tags.latitude;
 		result.longitude = east ? tags.longitude : -tags.longitude;

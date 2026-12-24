@@ -22,6 +22,7 @@ test/data/metadata/late_exif.jpg	Late Header Cam
 test/data/metadata/png_exif.png	PNG Cam
 test/data/metadata/png_late_exif.png	Late PNG Cam
 test/data/metadata/png_xmp.png	Prefixed Cam
+test/data/metadata/text_after_nul.jpg	NUL Cam
 
 # No model: a JPEG whose EXIF was removed, a PNG without metadata, and a PNG whose eXIf chunk
 # comes after the image data, which is not read
@@ -39,3 +40,9 @@ query I
 SELECT filename FROM read_exif('test/data/*.jpg') WHERE device = 'iPhone 11';
 ----
 test/data/c.jpg
+
+# EXIF text ends at its first 0 byte: what a camera leaves after it is not part of the value
+query II
+SELECT device, software FROM read_exif('test/data/metadata/text_after_nul.jpg');
+----
+NUL Cam	NUL Tool

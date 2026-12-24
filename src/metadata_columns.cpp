@@ -8,19 +8,10 @@
 
 namespace duckdb {
 
-// EXIF writes times as "YYYY:MM:DD HH:MM:SS", without a time zone. Turns that into a TIMESTAMP, or
-// NULL when the text is not a valid time (cameras with no clock set write "0000:00:00 00:00:00").
-static Value ExifTimestamp(string text) {
-	if (text.size() < 10 || text[4] != ':' || text[7] != ':') {
-		return Value();
-	}
-	text[4] = '-';
-	text[7] = '-';
+// EXIF times have no time zone. NULL when the text is not a valid time.
+static Value ExifTimestamp(const string &text) {
 	timestamp_t result;
-	if (Timestamp::TryConvertTimestamp(text.c_str(), text.size(), result, false) != TimestampCastResult::SUCCESS) {
-		return Value();
-	}
-	return Value::TIMESTAMP(result);
+	return TryParseExifTime(text, result) ? Value::TIMESTAMP(result) : Value();
 }
 
 // Turns a local EXIF time and its offset from UTC, "+HH:MM" or "-HH:MM", into the time in UTC:
