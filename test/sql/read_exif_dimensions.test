@@ -19,12 +19,15 @@ test/data/metadata/ai_xmp_element.jpg	8	8
 test/data/metadata/c2pa_created.jpg	2048	1365
 test/data/metadata/c2pa_edited.jpg	1024	683
 test/data/metadata/dates_changed_only.jpg	8	8
+test/data/metadata/dates_digitized.jpg	8	8
 test/data/metadata/dates_no_clock.jpg	8	8
 test/data/metadata/dates_original.jpg	8	8
+test/data/metadata/dates_zero_original.jpg	8	8
 test/data/metadata/gps_no_fix.jpg	8	8
 test/data/metadata/gps_no_ref.jpg	8	8
 test/data/metadata/gps_north_east.jpg	8	8
 test/data/metadata/gps_south_west.jpg	8	8
+test/data/metadata/gps_zero.jpg	8	8
 test/data/metadata/heic_ai.heic	8	8
 test/data/metadata/heic_c2pa.heic	8	8
 test/data/metadata/heic_camera.heic	8	8
@@ -46,6 +49,7 @@ test/data/metadata/tags_invalid.jpg	8	8
 test/data/metadata/tags_offset.jpg	8	8
 test/data/metadata/tags_xmp.jpg	8	8
 test/data/metadata/tags_xmp.png	16	8
+test/data/metadata/text_after_nul.jpg	8	8
 test/data/no_exif.jpg	1456	816
 
 # A file that is not an image has no size

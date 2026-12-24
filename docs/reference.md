@@ -29,9 +29,9 @@ reads JPEG and PNG files. The other functions and HEIC need a [local build](deve
 | `device`            | `VARCHAR`   | camera model, EXIF `Model`, e.g. `iPhone 11`                                                                   |
 | `lens`              | `VARCHAR`   | EXIF `LensModel`                                                                                               |
 | `software`          | `VARCHAR`   | the program that wrote the file, EXIF `Software`                                                               |
-| `taken_at`          | `TIMESTAMP` | `DateTimeOriginal`, else `DateTime`; camera local time as written                                              |
+| `taken_at`          | `TIMESTAMP` | first valid of `DateTimeOriginal`, `DateTimeDigitized`, `DateTime`; camera local time                          |
 | `taken_at_utc`      | `TIMESTAMP` | `taken_at` in UTC, from the offset tag (EXIF 2.31); `NULL` without a valid offset                              |
-| `latitude`          | `DOUBLE`    | EXIF GPS, decimal degrees (north and east positive); `NULL` without a valid position                           |
+| `latitude`          | `DOUBLE`    | EXIF GPS, decimal degrees (north and east positive); `NULL` without a valid position, or at 0, 0               |
 | `longitude`         | `DOUBLE`    | the same                                                                                                       |
 | `altitude`          | `DOUBLE`    | meters, below sea level negative                                                                               |
 | `iso`               | `INTEGER`   | ISO sensitivity                                                                                                |
@@ -51,6 +51,8 @@ A column is `NULL` when the file does not have the field or its value is outside
 
 - The format comes from the file's contents, not its name: a text file named `photo.jpg` gets
   `format = NULL`. A damaged file or one without metadata gives `NULL`, not an error.
+- A file that cannot be opened or read, for example without read permission, still gives its row:
+  `filename` is set and the other columns are `NULL`. This is not in the community release yet.
 - A pattern that matches no file stops the query with `No files found that match the pattern`.
 - Files are read on several threads, so rows come out in no fixed order: add `ORDER BY` when the
   order matters.
@@ -293,4 +295,5 @@ import duckdb; duckdb.sql("SELECT device, count(*) FROM photos GROUP BY device")
   `codec` of the images in such a page is `UNCOMPRESSED`, even in a Snappy file. A Snappy page that cannot be split into 64 KiB fragments is read whole. It uses one thread and reads files one after another. A footer
   over 64 MB and an encrypted file are errors.
 - **Availability:** HEIC, `read_varint`, `read_parquet_image` and `parquet_image_locations` are not
-  in the community release yet; build the extension locally.
+  in the community release yet; build the extension locally. The release also lacks the newer
+  handling of dates, of a GPS position at 0, 0, of text after a 0 byte and of unreadable files.

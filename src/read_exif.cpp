@@ -1,6 +1,7 @@
 #include "read_exif.hpp"
 #include "metadata_columns.hpp"
 
+#include "duckdb/common/error_data.hpp"
 #include "duckdb/common/file_system.hpp"
 #include "duckdb/common/open_file_info.hpp"
 
@@ -95,6 +96,31 @@ static string ReadImage(FileHandle &handle, idx_t file_size, ImageMetadata &meta
 	return format;
 }
 
+// Fills the size and metadata values of one file. A file that cannot be opened or read (no permission,
+// removed after the glob) keeps NULLs, as a damaged one does: one such file must not fail a whole folder.
+static void ReadFileValues(FileSystem &fs, const OpenFileInfo &file, bool needs_metadata, Value &size,
+                           vector<Value> &values) {
+	try {
+		auto handle = fs.OpenFile(file, FileFlags::FILE_FLAGS_READ);
+		idx_t file_size = handle->GetFileSize();
+		size = Value::BIGINT(NumericCast<int64_t>(file_size));
+		if (needs_metadata) {
+			ImageMetadata metadata;
+			string format = ReadImage(*handle, file_size, metadata);
+			values = MetadataValues(format, metadata);
+		}
+	} catch (const std::exception &exception) {
+		// Compare the error type, not the C++ type: a loaded extension and the program that loads it
+		// each have their own IOException, so catching IOException would miss the one thrown here
+		if (ErrorData(exception).Type() != ExceptionType::IO) {
+			throw;
+		}
+		if (needs_metadata) {
+			values = MetadataValues(string(), ImageMetadata());
+		}
+	}
+}
+
 // Called again and again, by several threads at once; each call fills `output` with the next rows
 // (at most STANDARD_VECTOR_SIZE). A thread stops when its call outputs 0 rows. Rows come out in no
 // fixed order: use ORDER BY when the order matters.
@@ -115,14 +141,7 @@ static void ReadExifFunction(ClientContext &context, TableFunctionInput &data_p,
 		Value size;
 		vector<Value> values;
 		if (state.needs_size || state.needs_metadata) {
-			auto handle = fs.OpenFile(file, FileFlags::FILE_FLAGS_READ);
-			idx_t file_size = handle->GetFileSize();
-			size = Value::BIGINT(NumericCast<int64_t>(file_size));
-			if (state.needs_metadata) {
-				ImageMetadata metadata;
-				string format = ReadImage(*handle, file_size, metadata);
-				values = MetadataValues(format, metadata);
-			}
+			ReadFileValues(fs, file, state.needs_metadata, size, values);
 		}
 
 		for (idx_t i = 0; i < state.column_ids.size(); i++) {

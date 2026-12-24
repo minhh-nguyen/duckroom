@@ -11,6 +11,10 @@ namespace duckdb {
 // Returns "jpeg", "png" or "heic", or an empty string when the format is unknown.
 string DetectFormat(const uint8_t *data, idx_t size);
 
+// Turns an EXIF time, "YYYY:MM:DD HH:MM:SS", into a timestamp. Returns false when the text is not a
+// valid time (cameras with no clock set write "0000:00:00 00:00:00").
+bool TryParseExifTime(const string &text, timestamp_t &result);
+
 // What one pass over the metadata of an image file can tell. Text fields are empty when not found.
 struct ImageMetadata {
 	//! EXIF Make (0x010F): who made the camera, e.g. "Apple", "NIKON CORPORATION"
@@ -19,10 +23,11 @@ struct ImageMetadata {
 	string model;
 	//! EXIF LensModel (0xA434), e.g. "iPhone 11 back dual wide camera 4.25mm f/1.8"
 	string lens;
-	//! EXIF DateTimeOriginal (0x9003), else DateTime (0x0132), as written: "YYYY:MM:DD HH:MM:SS"
+	//! The first valid one of EXIF DateTimeOriginal (0x9003), DateTimeDigitized (0x9004) and DateTime
+	//! (0x0132), as written: "YYYY:MM:DD HH:MM:SS"
 	string taken_at;
-	//! The offset from UTC of taken_at, as written: "+07:00" (EXIF OffsetTimeOriginal 0x9011, or OffsetTime
-	//! 0x9010 for DateTime); empty when not found
+	//! The offset from UTC of taken_at, as written: "+07:00" (EXIF OffsetTimeOriginal 0x9011,
+	//! OffsetTimeDigitized 0x9012 or OffsetTime 0x9010, matching the time used); empty when not found
 	string taken_at_offset;
 	//! EXIF GPS position in decimal degrees, south and west negative; only set when has_location
 	bool has_location = false;

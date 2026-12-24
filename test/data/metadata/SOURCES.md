@@ -15,6 +15,10 @@
 | `dates_original.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF Make `Test Brand`, DateTime `2021:03:04 05:06:07`, and in the Exif IFD DateTimeOriginal `2019:08:09 10:11:12` |
 | `dates_changed_only.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF DateTime `2020:01:02 03:04:05` only |
 | `dates_no_clock.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF DateTimeOriginal `0000:00:00 00:00:00`, as written by a camera whose clock is not set |
+| `dates_zero_original.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF DateTimeOriginal of zeros (OffsetTimeOriginal +09:00), DateTime `2005:02:03 15:30:10` with OffsetTime +01:00; no XMP |
+| `dates_digitized.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF DateTimeDigitized `2008:07:10 10:12:29` (OffsetTimeDigitized +02:00) and DateTime `2020:01:01 00:00:00`; no XMP |
+| `gps_zero.jpg` | made for this project from `ai_xmp_element.jpg` | a GPS IFD with the position 0 N, 0 E; no XMP |
+| `text_after_nul.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF Model and Software with bytes left over after their first 0 byte; no XMP |
 | `sof_after_64k.jpg` | made for this project from `ai_xmp_element.jpg` | APP2 padding so the segments after it, and the SOF segment with the image size, start at 64 KB |
 | `gps_north_east.jpg` | made for this project from `ai_xmp_element.jpg` | EXIF Make `GPS Test` and a GPS IFD: 21° 1' 42.0" N, 105° 51' 15.6" E |
 | `gps_south_west.jpg` | made for this project from `ai_xmp_element.jpg` | a GPS IFD: 22° 54' 0" S, 43° 10' 48" W |
