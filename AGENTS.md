@@ -46,7 +46,7 @@ README.md is the entry page; `docs/reference.md` lists the columns and the limit
 - `read_varint(blob, offset)` is a scalar function over a BLOB and a 0-based `BIGINT` offset; it
   returns `UBIGINT` or `NULL` for an out-of-range offset or invalid varint. `ReadVarint` and
   `ZigzagDecode` live in `src/parquet_pages.cpp`.
-- The parsers (`src/exif_parser.cpp`, `tiff_reader.cpp`, `xmp_reader.cpp`, `c2pa_reader.cpp`) and
+- The parsers (`src/exif_parser.cpp`, `tiff_reader.cpp`, `xmp_reader.cpp`, `c2pa_reader.cpp`, `heif_reader.cpp`) and
   the varint helpers work on a byte buffer only and must never read outside it: check every offset
   against the size.
 - Python: annotate every function signature with types and keep it black-formatted. CI's format

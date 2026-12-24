@@ -24,6 +24,7 @@ set(EXTENSION_SOURCES
     src/tiff_reader.cpp
     src/xmp_reader.cpp
     src/c2pa_reader.cpp
+    src/heif_reader.cpp
     src/metadata_columns.cpp
     src/image_metadata.cpp
     src/parquet_pages.cpp

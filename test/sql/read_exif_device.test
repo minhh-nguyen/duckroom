@@ -15,6 +15,9 @@ SELECT filename, device FROM read_exif('test/data/**/*') WHERE device IS NOT NUL
 test/data/a.jpg	iPhone 15
 test/data/b.jpg	Canon EOS R6
 test/data/c.jpg	iPhone 11
+test/data/metadata/heic_idat.heic	Idat Cam
+test/data/metadata/heic_late_exif.heic	Late HEIC Cam
+test/data/metadata/heic_meta_last.heic	Meta Last Cam
 test/data/metadata/late_exif.jpg	Late Header Cam
 test/data/metadata/png_exif.png	PNG Cam
 test/data/metadata/png_late_exif.png	Late PNG Cam

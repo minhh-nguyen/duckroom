@@ -21,7 +21,7 @@ DuckDB v2.0.1; see [development.md](development.md) for a local build).
 | `filename`          | `VARCHAR`   | path of the file, as matched                                                                                   |
 | `size`              | `BIGINT`    | file size in bytes                                                                                             |
 | `format`            | `VARCHAR`   | `jpeg` or `png`, detected from the first bytes; `NULL` for any other file                                      |
-| `width`, `height`   | `INTEGER`   | pixels, from the JPEG `SOF` segment or the PNG `IHDR` chunk                                                    |
+| `width`, `height`   | `INTEGER`   | pixels, from JPEG `SOF`, PNG `IHDR` or the HEIC `ispe` of the primary image                                                    |
 | `orientation`       | `INTEGER`   | EXIF `Orientation`, 1 to 8 (1 as stored, 6 turn 90° clockwise, 8 counter-clockwise, 3 turn 180°)               |
 | `brand`             | `VARCHAR`   | camera maker, EXIF `Make`, e.g. `Apple`                                                                        |
 | `device`            | `VARCHAR`   | camera model, EXIF `Model`, e.g. `iPhone 11`                                                                   |
@@ -41,7 +41,7 @@ DuckDB v2.0.1; see [development.md](development.md) for a local build).
 | `title`             | `VARCHAR`   | XMP `dc:title`, default language                                                                               |
 | `author`            | `VARCHAR`   | first XMP `dc:creator`                                                                                         |
 | `keywords`          | `VARCHAR[]` | XMP `dc:subject`, e.g. `[lake, sunset]`                                                                        |
-| `has_c2pa`          | `BOOLEAN`   | the file carries a C2PA manifest (not verified); `false` for a JPEG or PNG without one; `NULL` for other files |
+| `has_c2pa`          | `BOOLEAN`   | the file carries a C2PA manifest (not verified); `false` for a JPEG, PNG or HEIC without one; `NULL` for other files |
 | `source_type`       | `VARCHAR`   | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`               |
 | `generator`         | `VARCHAR`   | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`                               |
 
@@ -108,8 +108,14 @@ Tips for your own photos:
   `photo.jpeg`, and `*.{jpg,jpeg}` finds nothing. Read `**/*` and filter on `format = 'jpeg'`.
 - `*` also matches hidden files such as `.DS_Store`: they get `format = NULL`, so add
   `WHERE format IS NOT NULL` to keep only images.
-- **iPhones save HEIC by default.** HEIC is not supported yet (`format = NULL`). Photos exported as
-  JPEG, or taken with _Settings → Camera → Formats → Most Compatible_, work.
+- **iPhones save HEIC by default.** `*.jpg` misses those files; read `**/*` and filter on
+  `format IN ('jpeg', 'heic')`. HEIC is not in the community release yet; build it locally. For
+  example, the iPhone-style test photo:
+
+  ```sql
+  SELECT format, lens, taken_at, latitude, width, height
+  FROM read_exif('test/data/metadata/heic_camera.heic');
+  ```
 - macOS may block the terminal from reading some folders, such as the Photos library. Allow your
   terminal app under _System Settings → Privacy & Security_.
 
@@ -211,15 +217,19 @@ import duckdb; duckdb.sql("SELECT device, count(*) FROM photos GROUP BY device")
 
 ## Limitations
 
-- **Formats:** JPEG and PNG. WebP, HEIC and others give `format = NULL` and `NULL` metadata.
+- **Formats:** JPEG, PNG and HEIC. WebP, AVIF and others give `format = NULL` and `NULL` metadata.
+- **HEIC:** `width` and `height` are the stored size, and `orientation` is the EXIF tag only: a
+  rotation given just by the HEIF `irot` property is not reported. Compressed XMP items are skipped.
 - **Fields:** the columns above only. Other EXIF tags, IPTC IIM records and other XMP properties are
   not read. A GPS position without its N/S or E/W tag gives `NULL`. XMP is searched as text: it
   expects the usual `dc:` and `rdf:` prefixes and decodes only the five XML entities such as
-  `&amp;`; compressed XMP in PNG is skipped. `taken_at_utc` needs an offset tag, so photos from
+  `&amp;`; compressed XMP in PNG and HEIC is skipped. `taken_at_utc` needs an offset tag, so photos from
   older cameras get `NULL`.
-- **Where metadata is read:** only before the image data (JPEG `SOS`, PNG `IDAT`) and within the
-  first 4 MB of a file. Metadata after the image, such as in `png_exif_after_idat.png`, is not
-  read. `image_metadata` has the whole `BLOB` and no 4 MB limit.
+- **Where metadata is read:** in JPEG and PNG, only before the image data (JPEG `SOS`, PNG `IDAT`)
+  and within the first 4 MB of a file. Metadata after the image, such as in
+  `png_exif_after_idat.png`, is not read. HEIC metadata can lie anywhere in the file: only the
+  ranges that hold it are read, at most 4 MB of them (and 4 MB for C2PA). `image_metadata` has the
+  whole `BLOB` and no 4 MB limit on what it reads from it.
 - **`read_parquet_image` compression:** only `SNAPPY` and `UNCOMPRESSED`. `ZSTD`, `GZIP`, `LZ4` and
   other codecs are an error; read those images with `read_parquet`, or with `fetch()` in Python,
   which does so for you.

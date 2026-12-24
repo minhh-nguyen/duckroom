@@ -17,7 +17,8 @@ static void ImageMetadataFunction(DataChunk &args, ExpressionState &state, Vecto
 		}
 		auto &bytes = blob.GetValue();
 		ImageMetadata metadata;
-		string format = ParseImage(reinterpret_cast<const uint8_t *>(bytes.GetData()), bytes.GetSize(), metadata);
+		auto data = reinterpret_cast<const uint8_t *>(bytes.GetData());
+		string format = ParseImage(data, bytes.GetSize(), metadata, bytes.GetSize(), ReadFileRange());
 		result.SetValue(row, Value::STRUCT(result.GetType(), MetadataValues(format, metadata)));
 	}
 }

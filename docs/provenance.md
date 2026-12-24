@@ -3,7 +3,7 @@
 Two standards let a file say where it came from. `read_exif` reads both:
 
 - **C2PA** ("Content Credentials"): a signed manifest that cameras, editors and AI image generators
-  can embed (JPEG: APP11 segments; PNG: a `caBX` chunk).
+  can embed (JPEG: APP11 segments; PNG: a `caBX` chunk; HEIC: a `uuid` box).
 - **IPTC digital source type**: a short value such as `digitalCapture` or `trainedAlgorithmicMedia`
   (made by an AI model), in the C2PA manifest or in XMP. The C2PA value wins when both are there.
 

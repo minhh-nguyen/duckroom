@@ -15,7 +15,7 @@ WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 ![duckroom in the DuckDB shell on the test images: read_exif lists files with format and size; camera, lens and capture time; AI source labels and C2PA; image_metadata on images stored in a Parquet file; read_varint reading the size of a Parquet page from its header](docs/demo.gif)
 
 > [!NOTE]
-> Early, work-in-progress project. It reads JPEG and PNG files and the fields in the
+> Early, work-in-progress project. It reads JPEG, PNG and HEIC files and the fields in the
 > [reference](docs/reference.md). See [Limitations](docs/reference.md#limitations).
 
 ## Install

@@ -1,5 +1,5 @@
-// Detects JPEG and PNG, and walks their segments (JPEG) or chunks (PNG) up to the image data,
-// handing each metadata block to its reader (tiff_reader.cpp, xmp_reader.cpp, c2pa_reader.cpp).
+// Detects the image format (HEIC is read in heif_reader.cpp) and walks the segments (JPEG) or chunks (PNG) up to the
+// image data, handing each metadata block to its reader (tiff_reader.cpp, xmp_reader.cpp, c2pa_reader.cpp).
 
 #include "metadata_blocks.hpp"
 
@@ -10,6 +10,27 @@ static const uint8_t PNG_SIGNATURE[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1
 // An EXIF block starts with these 6 bytes in a JPEG APP1 segment (and in some PNG eXIf chunks).
 static const char EXIF_ID[6] = {'E', 'x', 'i', 'f', '\0', '\0'};
 
+// HEIC files start with a "ftyp" box: size (4), "ftyp", the major brand (4), a version (4), then the
+// brands the file is compatible with. AVIF and MP4 files do too, with other brands.
+static bool IsHeic(const uint8_t *data, idx_t size) {
+	if (size < 12 || memcmp(data + 4, "ftyp", 4) != 0) {
+		return false;
+	}
+	idx_t end = MinValue<idx_t>(size, ReadU32(data, 0, false));
+	static const char *const HEIC_BRANDS[] = {"heic", "heix", "heim", "heis", "hevc", "hevx"};
+	for (idx_t pos = 8; pos + 4 <= size && (pos == 8 || pos + 4 <= end); pos += 4) {
+		if (pos == 12) {
+			continue; // the version, not a brand
+		}
+		for (auto brand : HEIC_BRANDS) {
+			if (memcmp(data + pos, brand, 4) == 0) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 string DetectFormat(const uint8_t *data, idx_t size) {
 	// JPEG: starts with FF D8 (Start Of Image)
 	if (size >= 2 && data[0] == 0xFF && data[1] == 0xD8) {
@@ -18,11 +39,13 @@ string DetectFormat(const uint8_t *data, idx_t size) {
 	if (size >= sizeof(PNG_SIGNATURE) && memcmp(data, PNG_SIGNATURE, sizeof(PNG_SIGNATURE)) == 0) {
 		return "png";
 	}
+	if (IsHeic(data, size)) {
+		return "heic";
+	}
 	return "";
 }
 
-// Combines what a walk found into `result`; returns true for the parsers below.
-static bool Finish(ImageMetadata &result, const Found &found) {
+bool Finish(ImageMetadata &result, const Found &found) {
 	// The signed C2PA manifest is the stronger claim, so XMP only fills in when C2PA has none
 	if (result.source_type.empty()) {
 		result.source_type = found.xmp_source_type;

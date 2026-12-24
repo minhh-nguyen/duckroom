@@ -9,6 +9,8 @@ require duckroom
 query IIII
 SELECT filename, title, author, keywords FROM read_exif('test/data/**/*') WHERE title IS NOT NULL ORDER BY filename;
 ----
+test/data/metadata/heic_idat.heic	Main photo	NULL	NULL
+test/data/metadata/heic_xmp.heic	Tom & Jerry at the lake	Test Author	[lake, sunset, gia đình]
 test/data/metadata/tags_xmp.jpg	Tom & Jerry at the lake	Test Author	[lake, sunset, gia đình]
 test/data/metadata/tags_xmp.png	Tom & Jerry at the lake	Test Author	[lake, sunset, gia đình]
 
@@ -22,5 +24,6 @@ NULL	NULL	NULL
 query I
 SELECT filename FROM read_exif('test/data/**/*') WHERE list_contains(keywords, 'sunset') ORDER BY filename;
 ----
+test/data/metadata/heic_xmp.heic
 test/data/metadata/tags_xmp.jpg
 test/data/metadata/tags_xmp.png

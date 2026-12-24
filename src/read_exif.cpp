@@ -77,7 +77,11 @@ static string ReadImage(FileHandle &handle, idx_t file_size, ImageMetadata &meta
 	vector<uint8_t> buffer(bytes_to_read);
 	handle.Read(buffer.data(), bytes_to_read, 0);
 
-	string format = ParseImage(buffer.data(), buffer.size(), metadata);
+	// HEIC keeps its metadata anywhere in the file; its reader asks for those ranges itself
+	ReadFileRange read_range = [&handle](idx_t offset, idx_t length, uint8_t *out) {
+		handle.Read(out, length, offset);
+	};
+	string format = ParseImage(buffer.data(), buffer.size(), metadata, file_size, read_range);
 	// A metadata segment or chunk ran past what we read: read on (only the missing part) and parse
 	// again. Each pass reads at least twice as much, so a large C2PA manifest needs only a few passes.
 	while (metadata.bytes_needed > buffer.size() && buffer.size() < file_size && buffer.size() < MAX_READ_BYTES) {
@@ -86,7 +90,7 @@ static string ReadImage(FileHandle &handle, idx_t file_size, ImageMetadata &meta
 		                                 MinValue<idx_t>(file_size, MAX_READ_BYTES));
 		buffer.resize(new_size);
 		handle.Read(buffer.data() + old_size, new_size - old_size, old_size);
-		ParseImage(buffer.data(), buffer.size(), metadata);
+		ParseImage(buffer.data(), buffer.size(), metadata, file_size, read_range);
 	}
 	return format;
 }

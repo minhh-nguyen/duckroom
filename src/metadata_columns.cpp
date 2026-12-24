@@ -62,10 +62,12 @@ child_list_t<LogicalType> MetadataColumns() {
 	        {"generator", LogicalType::VARCHAR}};
 }
 
-string ParseImage(const uint8_t *data, idx_t size, ImageMetadata &metadata) {
+string ParseImage(const uint8_t *data, idx_t size, ImageMetadata &metadata, idx_t file_size,
+                  const ReadFileRange &read_range) {
 	metadata = ImageMetadata();
-	// Each parser returns false at once for the other format
-	ReadJpegMetadata(data, size, metadata) || ReadPngMetadata(data, size, metadata);
+	// Each parser returns false at once for the other formats
+	ReadJpegMetadata(data, size, metadata) || ReadPngMetadata(data, size, metadata) ||
+	    ReadHeifMetadata(data, size, file_size, read_range, metadata);
 	return DetectFormat(data, size);
 }
 
@@ -110,7 +112,7 @@ vector<Value> MetadataValues(const string &format, const ImageMetadata &metadata
 	    text_or_null(metadata.author),
 	    keywords.empty() ? Value(LogicalType::LIST(LogicalType::VARCHAR))
 	                     : Value::LIST(LogicalType::VARCHAR, std::move(keywords)),
-	    // C2PA is looked for in JPEG and PNG files; other files get NULL (unknown), not false
+	    // C2PA is looked for in the formats we read; other files get NULL (unknown), not false
 	    format.empty() ? Value() : Value::BOOLEAN(metadata.has_c2pa),
 	    text_or_null(metadata.source_type),
 	    text_or_null(metadata.generator),

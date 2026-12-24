@@ -54,6 +54,7 @@ feature, and put new test images in `test/data/metadata/` with their source and 
 | Test                         | What it checks                                                                                                                                    |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read_exif_files.test`       | one row per matching file, `**` subfolders, the error when nothing matches, 3,000 files on 1 and 8 threads, reading only the columns a query uses |
+| `read_exif_heic.test`        | HEIC: EXIF and XMP items, image size, C2PA, metadata past 64 KB, AVIF and MP4 rejected, damaged box sizes        |
 | `read_exif_format.test`      | JPEG/PNG detection from the first bytes; a text file named `.jpg` gets `NULL` in every column                                                     |
 | `read_exif_size.test`        | file size, and filtering on it                                                                                                                    |
 | `read_exif_brand.test`       | the EXIF Make tag, and filtering by maker                                                                                                         |
@@ -95,6 +96,7 @@ byte buffer only and must never read outside it: check every offset against the 
 | `src/parquet_pages.cpp`      | varint and zigzag decoding, and Snappy ranges (from `duckdb/third_party/snappy`)                                                               |
 | `src/metadata_columns.cpp`   | the columns both functions return: names, types and SQL values                                                                 |
 | `src/exif_parser.cpp`        | format detection and the walk over JPEG segments and PNG chunks                                                                |
+| `src/heif_reader.cpp`        | HEIC boxes: the EXIF and XMP items, the image size and the C2PA store                                          |
 | `src/tiff_reader.cpp`        | EXIF tags: camera, lens, time, GPS, exposure, flash                                                                            |
 | `src/xmp_reader.cpp`         | XMP packets: source type, title, author, keywords                                                                              |
 | `src/c2pa_reader.cpp`        | C2PA manifests: source type and generator                                                                                      |

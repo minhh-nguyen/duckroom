@@ -25,16 +25,17 @@ static void LoadInternal(ExtensionLoader &loader) {
 	CreateTableFunctionInfo read_exif(GetReadExifFunction());
 	read_exif.descriptions.push_back(
 	    Describe({"pattern"}, {LogicalType::VARCHAR},
-	             "Reads the metadata (EXIF, XMP, C2PA) of every JPEG or PNG file matching a path or glob pattern, one "
-	             "row per file.",
+	             "Reads the metadata (EXIF, XMP, C2PA) of every JPEG, PNG or HEIC file matching a path or glob "
+	             "pattern, one row per file.",
 	             "SELECT filename, device, taken_at FROM read_exif('~/Pictures/**/*') WHERE format = 'jpeg'"));
 	loader.RegisterFunction(std::move(read_exif));
 
 	CreateScalarFunctionInfo image_metadata(GetImageMetadataFunction());
-	image_metadata.descriptions.push_back(Describe(
-	    {"image"}, {LogicalType::BLOB},
-	    "Returns the metadata of a JPEG or PNG image stored as a BLOB, as a STRUCT with the columns of read_exif.",
-	    "SELECT image_metadata(content).device FROM read_blob('photo.jpg')"));
+	image_metadata.descriptions.push_back(
+	    Describe({"image"}, {LogicalType::BLOB},
+	             "Returns the metadata of a JPEG, PNG or HEIC image stored as a BLOB, as a STRUCT with the columns of "
+	             "read_exif.",
+	             "SELECT image_metadata(content).device FROM read_blob('photo.jpg')"));
 	loader.RegisterFunction(std::move(image_metadata));
 
 	CreateScalarFunctionInfo read_varint(GetReadVarintFunction());
