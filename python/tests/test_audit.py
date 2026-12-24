@@ -6,7 +6,19 @@ import duckdb
 import pytest
 
 import duckroom
-from tests.conftest import AI_CREATED, AI_EDITED, CUT_HEADER, OTHER, PHOTO, WEBP, write
+from tests.conftest import (
+    AI_CREATED,
+    AI_EDITED,
+    CUT_HEADER,
+    HEIC_AI,
+    HEIC_CAMERA,
+    HEIC_CUT,
+    HEIC_NO_SIZE,
+    OTHER,
+    PHOTO,
+    WEBP,
+    write,
+)
 
 
 @pytest.fixture
@@ -41,6 +53,30 @@ def test_unreadable_images_are_counted_apart(dataset: Path) -> None:
 def test_ai_created_and_edited_are_counted_apart(dataset: Path) -> None:
     report = duckroom.audit(dataset, split="train")
     assert (report.declared_ai_created, report.declared_ai_edited) == (1, 1)
+
+
+def test_heic_is_a_format_and_not_counted_as_unreadable(tmp_path: Path) -> None:
+    rows = [(HEIC_CAMERA, 0), (HEIC_AI, 1), (PHOTO, 0), (WEBP, 1), (None, None)]
+    write(tmp_path / "train.parquet", rows)
+    report = duckroom.audit(tmp_path)
+    assert report.formats == {"NULL": 2, "heic": 2, "jpeg": 1}
+    # Only the WebP is another format, and only the NULL row has no bytes.
+    assert (report.missing_image, report.format_null, report.width_null) == (1, 1, 0)
+    assert report.width == duckroom.Spread(8, 8, 16)
+    assert (report.declared_ai_created, report.declared_ai_edited) == (1, 0)
+
+
+def test_a_heic_without_a_readable_size_is_counted_in_width_null(
+    tmp_path: Path,
+) -> None:
+    write(
+        tmp_path / "train.parquet", [(HEIC_NO_SIZE, 0), (HEIC_CUT, 0), (HEIC_CAMERA, 0)]
+    )
+    report = duckroom.audit(tmp_path)
+    assert report.formats == {"heic": 3}
+    # A cut or incomplete HEIC is still a HEIC, so it is not a format_null.
+    assert (report.missing_image, report.format_null, report.width_null) == (0, 0, 2)
+    assert report.dimensions == 1
 
 
 def test_leakage_counts_an_image_once_and_ignores_the_chosen_split(
