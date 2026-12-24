@@ -60,7 +60,7 @@ print(photos.sort_by("taken_at").select(["filename", "device", "taken_at"]).to_p
 
 `read_exif()` takes a file, a folder pattern or a glob, and returns a `pyarrow.Table` with one row
 per file: `filename`, `size` and the metadata columns. It reads only the file headers, so a file
-that is not a JPEG or PNG gets `format = NULL`. The columns are the ones of the SQL function, in
+that is not a JPEG, PNG or HEIC gets `format = NULL`. The columns are the ones of the SQL function, in
 [docs/reference.md](https://github.com/minhh-nguyen/duckroom/blob/main/docs/reference.md#read_exif).
 
 - Rows come in no fixed order: sort the table when the order matters.
@@ -94,7 +94,7 @@ print(report.width)    # 114..3264 (median 500)
 
 What it does not tell you:
 
-- `format_null` counts every image that is not a JPEG or PNG. It can be a good WebP or a broken file.
+- `format_null` counts every image that is not a JPEG, PNG or HEIC. It can be a good WebP or a broken file.
 - An image cut off in the middle of its pixels has a valid header, so it is not reported.
 - `duplicates` and `leakage` find byte-identical copies only, not resized or re-encoded ones.
 - `declared_ai_*` counts labels that the files declare. It does not detect AI images.
