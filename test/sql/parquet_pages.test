@@ -113,9 +113,9 @@ NULL	NULL	NULL	NULL	NULL	NULL	NULL
 
 # Everything below is an error, never wrong bytes.
 statement error
-SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'ZSTD', 4, 11, 11, 0, 11)
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'LZO', 4, 11, 11, 0, 11)
 ----
-codec must be SNAPPY or UNCOMPRESSED
+codec must be one of
 
 statement error
 SELECT read_parquet_image('{TEST_DIR}/plain.bin', 'UNCOMPRESSED', -1, 11, 11, 0, 11)
@@ -183,34 +183,68 @@ no_such_file
 statement error
 SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'SNAPPY', 4, 12, 10, 0, 1)
 ----
-corrupt Snappy data
+corrupt SNAPPY data
 
 statement error
 SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'SNAPPY', 4, 12, 12, 0, 1)
 ----
-corrupt Snappy data
+corrupt SNAPPY data
 
 # A range that cuts an element in two.
 statement error
 SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'SNAPPY', 4, 11, 11, 0, 1)
 ----
-corrupt Snappy data
+corrupt SNAPPY data
 
 statement error
 SELECT read_parquet_image('{TEST_DIR}/bad_copy.bin', 'SNAPPY', 4, 6, 9, 0, 9)
 ----
-corrupt Snappy data
+corrupt SNAPPY data
 
 statement error
 SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'SNAPPY', 4, 0, 11, 0, 1)
 ----
-corrupt Snappy data
+corrupt SNAPPY data
 
 # A raw length that no data of this size can give is refused before any memory is taken.
 statement error
 SELECT read_parquet_image('{TEST_DIR}/literal.bin', 'SNAPPY', 4, 12, 4000000000, 0, 1)
 ----
 raw_length is too large
+
+# LZ4 in Hadoop's framing (raw length 3, one chunk of 4 bytes) and as a plain block from early writers.
+statement ok
+COPY (SELECT 'JUNK\x00\x00\x00\x03\x00\x00\x00\x04\x30abc'::BLOB) TO '{TEST_DIR}/hadoop.bin' (FORMAT BLOB);
+
+statement ok
+COPY (SELECT 'JUNK\x30abc'::BLOB) TO '{TEST_DIR}/lz4.bin' (FORMAT BLOB);
+
+query TTT
+SELECT decode(read_parquet_image('{TEST_DIR}/hadoop.bin', 'LZ4', 4, 12, 3, 0, 3)),
+       decode(read_parquet_image('{TEST_DIR}/lz4.bin', 'lz4', 4, 4, 3, 0, 3)),
+       decode(read_parquet_image('{TEST_DIR}/lz4.bin', 'LZ4_RAW', 4, 4, 3, 0, 3))
+----
+abc	abc	abc
+
+# Rows that use the same file but another codec or range must not get the bytes of the row before.
+query T
+SELECT decode(read_parquet_image('{TEST_DIR}/lz4.bin', codec, 4, 4, length, 0, 3))
+FROM (VALUES ('LZ4_RAW', 3), ('UNCOMPRESSED', 4), ('LZ4_RAW', 3)) t(codec, length)
+----
+abc
+0ab
+abc
+
+# Every method refuses data of another one.
+foreach codec SNAPPY GZIP BROTLI LZ4 ZSTD LZ4_RAW
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/plain.bin', '{codec}', 4, 11, 20, 0, 1)
+----
+<REGEX>:.*corrupt [A-Z0-9_]+ data.*
+
+endloop
+
 
 # The function reads files, so the setting that forbids file access must stop it.
 statement ok

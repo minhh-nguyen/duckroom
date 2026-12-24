@@ -70,7 +70,8 @@ feature, and put new test images in `test/data/metadata/` with their source and 
 | `read_exif_source_type.test` | source type from C2PA and from XMP (JPEG and PNG), and finding files labeled as AI with `ILIKE`                                                   |
 | `duckroom_functions.test`    | every function appears in `duckdb_functions()` with a description and one example                                                                 |
 | `read_varint.test`           | `read_varint`: 1 to 10 byte numbers, the offset, and `NULL` for truncated, too long, overflowing, negative or past-the-end input                  |
-| `parquet_pages.test`         | `read_parquet_image`: plain and Snappy ranges built byte by byte, `NULL`, wrong ranges, corrupt data, file access turned off                      |
+| `parquet_pages.test`         | `read_parquet_image`: plain, Snappy and LZ4 ranges built byte by byte, `NULL`, wrong ranges, corrupt data, file access turned off                      |
+| `parquet_image_locations.test` | every image of a written parquet file is found and read back, structs, globs, `NULL`, wrong columns, damaged files |
 
 The Python package has its own tests; see [python/DEVELOPMENT.md](../python/DEVELOPMENT.md).
 
@@ -93,7 +94,9 @@ byte buffer only and must never read outside it: check every offset against the 
 | `src/image_metadata.cpp`     | the `image_metadata` scalar function                                                                                           |
 | `src/read_varint.cpp`        | the `read_varint` scalar function: reads one varint from a BLOB                                                                |
 | `src/read_parquet_image.cpp` | the `read_parquet_image` scalar function: reads a byte range and cuts the image out of it                                      |
-| `src/parquet_pages.cpp`      | varint and zigzag decoding, and Snappy ranges (from `duckdb/third_party/snappy`)                                                               |
+| `src/parquet_image_locations.cpp` | the `parquet_image_locations` table function: footer, pages and the place of each image |
+| `src/parquet_pages.cpp`      | varints, the Thrift reader, Snappy fragments and ranges (from `duckdb/third_party/snappy`)                                                               |
+| `src/page_codec.cpp`         | one class per parquet compression method, behind `PageCodec` (`src/include/page_codec.hpp`)                                    |
 | `src/metadata_columns.cpp`   | the columns both functions return: names, types and SQL values                                                                 |
 | `src/exif_parser.cpp`        | format detection and the walk over JPEG segments and PNG chunks                                                                |
 | `src/heif_reader.cpp`        | HEIC boxes: the EXIF and XMP items, the image size and the C2PA store                                          |

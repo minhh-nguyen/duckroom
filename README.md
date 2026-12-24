@@ -37,7 +37,7 @@ python -c "import duckdb; duckdb.sql('INSTALL duckroom FROM community')"
 
 More steps and fixes for common errors are in [python/README.md](python/README.md#install).
 
-`read_parquet_image` is not in the community release yet; see
+`parquet_image_locations` and `read_parquet_image` are not in the community release yet; see
 [development.md](docs/development.md) to build it.
 
 ## Functions
@@ -48,6 +48,7 @@ More steps and fixes for common errors are in [python/README.md](python/README.m
 | `image_metadata(blob)`          | scalar | the same columns for image bytes already in a `BLOB`, as one `STRUCT`              |
 | `read_varint(blob, offset)`     | scalar | reads one unsigned varint (the Parquet page header encoding), or `NULL` if invalid |
 | `read_parquet_image(file, ...)` | scalar | one image from a Parquet file, read by the byte range that holds it                |
+| `parquet_image_locations(...)`  | table  | where each image lies in Parquet files: the arguments of `read_parquet_image`      |
 
 ## Documentation
 

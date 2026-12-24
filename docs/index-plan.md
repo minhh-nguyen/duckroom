@@ -308,6 +308,8 @@ buffer size. The Python version is the reference. The first C++ piece is in plac
 function `read_varint(blob, offset)` and its `ReadVarint` / `ZigzagDecode` helpers in
 `src/parquet_pages.cpp`.
 
+For SQL users, `parquet_image_locations()` now finds the places in C++. `index()` does not call it yet.
+
 ## Risks
 
 - `load_dataset()` may be good enough for most users. Step 0 answers this.

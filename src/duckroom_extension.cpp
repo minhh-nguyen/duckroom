@@ -52,9 +52,17 @@ static void LoadInternal(ExtensionLoader &loader) {
 	             {LogicalType::VARCHAR, LogicalType::VARCHAR, LogicalType::BIGINT, LogicalType::BIGINT,
 	              LogicalType::BIGINT, LogicalType::BIGINT, LogicalType::BIGINT},
 	             "Reads one image from a parquet file by the byte range that holds it, without the rest of its page; "
-	             "codec is SNAPPY or UNCOMPRESSED.",
+	             "codec is the parquet compression of the column.",
 	             "SELECT read_parquet_image('train.parquet', 'SNAPPY', 4096, 70000, 65536, 120, 5000)"));
 	loader.RegisterFunction(std::move(read_parquet_image));
+
+	CreateTableFunctionInfo image_locations(GetParquetImageLocationsFunction());
+	image_locations.descriptions.push_back(
+	    Describe({"pattern", "column"}, {LogicalType::VARCHAR, LogicalType::VARCHAR},
+	             "Lists where each image of a BLOB column lies in the parquet files matching a path or glob, as the "
+	             "arguments of read_parquet_image.",
+	             "SELECT * FROM parquet_image_locations('data/*.parquet', 'image.bytes')"));
+	loader.RegisterFunction(std::move(image_locations));
 }
 
 void DuckroomExtension::Load(ExtensionLoader &loader) {
