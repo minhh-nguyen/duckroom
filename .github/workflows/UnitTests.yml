@@ -19,18 +19,38 @@ jobs:
         include:
           - os: ubuntu-latest
             label: Linux
+            duckdb: v2.0.1
           - os: macos-latest
             label: macOS
+            duckdb: v2.0.1
           - os: windows-latest
             label: Windows
+            duckdb: v2.0.1
+          # The oldest DuckDB the extension builds with
+          - os: ubuntu-latest
+            label: Linux, DuckDB 2.0.0
+            duckdb: v2.0.0
+          - os: macos-latest
+            label: macOS, DuckDB 2.0.0
+            duckdb: v2.0.0
+          - os: windows-latest
+            label: Windows, DuckDB 2.0.0
+            duckdb: v2.0.0
     env:
       GEN: ninja
-      # The CI checkout has no tags, so the build would name the DuckDB commit instead of v2.0.1.
-      OVERRIDE_GIT_DESCRIBE: v2.0.1
+      # The CI checkout has no tags, so the build would name the DuckDB commit instead of the release.
+      OVERRIDE_GIT_DESCRIBE: ${{ matrix.duckdb }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Check out another DuckDB release
+        if: matrix.duckdb != 'v2.0.1'
+        shell: bash
+        run: |
+          git -C duckdb fetch --depth 1 origin tag ${{ matrix.duckdb }}
+          git -C duckdb checkout ${{ matrix.duckdb }}
 
       - name: Install ninja
         shell: bash
@@ -66,9 +86,11 @@ jobs:
           python-version: "3.12"
 
       - name: Install Python package and test dependencies
+        shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ./python pytest
+          duckdb_version="${{ matrix.duckdb }}"
+          python -m pip install ./python pytest "duckdb==${duckdb_version#v}"
 
       - name: Run Python unit tests (pytest)
         working-directory: python

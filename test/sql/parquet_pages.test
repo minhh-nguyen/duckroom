@@ -235,6 +235,29 @@ abc
 0ab
 abc
 
+# GZIP data that gives fewer bytes than raw_length is an error, never a partly filled result.
+statement ok
+COPY (SELECT '\x1F\x8B\x08\x00\x00\x00\x00\x00\x00\xFF\x4B\x4C\x4A\x4E\x04\x23\x00\x18\x48\x2D\x46\x09\x00\x00\x00'::BLOB) TO '{TEST_DIR}/gzip.bin' (FORMAT BLOB);
+
+statement ok
+COPY (SELECT '\x1F\x8B\x08\x00\x00\x00\x00\x00\x00\xFF\x4B\x4C\x4A\x4E\x04\x23\x00\x18\x48\x2D\x46\x09\x00\x00\x00\x1F\x8B\x08\x00\x00\x00\x00\x00\x00\xFF\x4B\x4C\x4A\x4E\x04\x23\x00\x18\x48\x2D\x46\x09\x00\x00\x00'::BLOB) TO '{TEST_DIR}/gzip_members.bin' (FORMAT BLOB);
+
+query T
+SELECT decode(read_parquet_image('{TEST_DIR}/gzip.bin', 'GZIP', 0, 25, 9, 0, 9))
+----
+abcabcabc
+
+# A page can be several GZIP members one after another.
+query T
+SELECT decode(read_parquet_image('{TEST_DIR}/gzip_members.bin', 'GZIP', 0, 50, 18, 0, 18))
+----
+abcabcabcabcabcabc
+
+statement error
+SELECT read_parquet_image('{TEST_DIR}/gzip.bin', 'GZIP', 0, 25, 12, 0, 12)
+----
+<REGEX>:.*corrupt GZIP data.*
+
 # Every method refuses data of another one.
 foreach codec SNAPPY GZIP BROTLI LZ4 ZSTD LZ4_RAW
 
