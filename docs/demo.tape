@@ -1,8 +1,8 @@
-# Records docs/demo.gif. Run from the repository root, after `make`:
+# Records docs/demo.mp4. Run from the repository root, after `make`:
 #   vhs docs/demo.tape
 # Uses the local build of the extension (build/release), because read_varint is not in the
 # community build yet. Needs the DuckDB shell that `make` builds. Writes /tmp/duckroom-demo.parquet.
-Output docs/demo.gif
+Output docs/demo.mp4
 
 Set Shell "bash"
 Set FontSize 16

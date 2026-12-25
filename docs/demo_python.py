@@ -62,8 +62,10 @@ STEPS: list[tuple[str, list[str]]] = [
     ),
 ]
 
-WIDTH, HEIGHT = 1000, 860
-LINE = 24
+# 16:9 and wider than a README column: GitHub limits the height of its player, so a taller
+# video would not fill the width.
+WIDTH, HEIGHT = 1920, 1080
+LINE = 36
 BACKGROUND = "#1e1e2e"
 TEXT, COMMENT, OUTPUT = "#cdd6f4", "#7f849c", "#a6e3a1"
 
@@ -77,17 +79,17 @@ def run(statement: str, namespace: dict[str, object]) -> list[str]:
 
 
 def draw(lines: list[tuple[str, str]], pictures: list[Path]) -> Image.Image:
-    """Draw one frame: the text so far and, under it, the saved pictures."""
+    """Draw one frame: the text so far on the left, the saved pictures on the right."""
     frame = Image.new("RGB", (WIDTH, HEIGHT), BACKGROUND)
     pen = ImageDraw.Draw(frame)
-    font = ImageFont.truetype(FONT, 16)
+    font = ImageFont.truetype(FONT, 24)
     for number, (text, color) in enumerate(lines):
-        pen.text((24, 20 + number * LINE), text, font=font, fill=color)
-    top = 20 + len(lines) * LINE + 12
+        pen.text((36, 30 + number * LINE), text, font=font, fill=color)
     for number, path in enumerate(pictures):
         with Image.open(path) as picture:
-            thumbnail = ImageOps.fit(picture.convert("RGB"), (226, 170))
-        frame.paste(thumbnail, (24 + number * 242, top))
+            thumbnail = ImageOps.fit(picture.convert("RGB"), (360, 270))
+        row, column = divmod(number, 2)
+        frame.paste(thumbnail, (1140 + column * 378, 270 + row * 288))
     return frame
 
 
@@ -150,7 +152,7 @@ def write_poster(last: Image.Image, out: Path) -> None:
     """Save the last frame with a play button: the picture that links to the video."""
     poster = last.copy()
     pen = ImageDraw.Draw(poster)
-    x, y = WIDTH - 180, HEIGHT // 3
+    x, y = 1509, 150
     pen.ellipse((x - 70, y - 70, x + 70, y + 70), fill=TEXT)
     pen.polygon([(x - 22, y - 36), (x - 22, y + 36), (x + 40, y)], fill=BACKGROUND)
     poster.save(out, optimize=True)
