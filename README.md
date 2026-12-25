@@ -21,7 +21,7 @@ duckroom is a DuckDB extension, with a companion Python package. It reads camera
 settings, time and place, size, title and keywords, the program that wrote the file, and whether the
 file says it was made with AI or carries Content Credentials (C2PA).
 
-https://github.com/user-attachments/assets/1c632fd7-5c63-4f15-b379-51b73b9bb332
+https://github.com/user-attachments/assets/dd37a913-60b1-4169-9255-929d1f6b972a
 
 > [!NOTE]
 > Early, work-in-progress project. It reads JPEG, PNG and HEIC files and the fields in the
@@ -121,7 +121,7 @@ WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 These labels are what a file declares about itself. duckroom does not detect AI images; see
 [provenance.md](docs/provenance.md).
 
-![duckroom in the DuckDB shell on the test images: read_exif lists files with format and size; camera, lens and capture time; AI source labels and C2PA; image_metadata on images stored in a Parquet file; read_varint reading the size of a Parquet page from its header](docs/demo.gif)
+https://github.com/user-attachments/assets/ce278565-4e30-43aa-9d79-b326e70588d9
 
 ## Functions
 

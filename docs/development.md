@@ -106,4 +106,4 @@ byte buffer only and must never read outside it: check every offset against the 
 | `src/duckroom_extension.cpp` | entry point; registers the functions                                                                                           |
 | `test/sql/`, `test/data/`    | SQL tests and test images                                                                                                      |
 | `python/`                    | the Python package, its tests and benchmark                                                                                    |
-| `docs/`                      | these pages; `demo.tape` and `demo_python.py`, which record the SQL GIF and the Python video; `UPDATING.md` (moving to a new DuckDB); `index-plan.md` |
+| `docs/`                      | these pages; `demo.tape` and `demo_python.py`, which record the SQL and Python videos; `UPDATING.md` (moving to a new DuckDB); `index-plan.md` |
