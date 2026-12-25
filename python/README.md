@@ -10,8 +10,8 @@ Read photo metadata with `read_exif()`. Report what is in a local parquet image 
 images with SQL or plain Python, and read them without decoding the others.
 
 > [!NOTE]
-> This page describes the code on `main`. The released package (0.2.1) with the community extension
-> (0.1.0) differs: HEIC files get `format = NULL`, and the index has no `codec` column.
+> HEIC files need version 0.3.0 of the DuckDB extension; with an older one they get `format = NULL`.
+> If you installed the extension before, [update it](#update-the-extension).
 
 [![Watch the video: from Parquet files to image files with index(), filter(), where(), sample(), fetch()](https://raw.githubusercontent.com/minhh-nguyen/duckroom/main/docs/demo-python.png)](https://github.com/minhh-nguyen/duckroom/blob/main/docs/demo-python.mp4)
 
@@ -54,10 +54,19 @@ Using [uv](https://docs.astral.sh/uv/)? A `uv venv` has no `pip`, so use `uv pip
 | `No matching distribution found` | Python older than 3.12 | Check `python --version` |
 | `The duckroom extension is not installed` | The extension step was skipped | Run the `INSTALL` command above |
 
-The package accepts `duckdb` 2.0.0 and 2.0.1 (the release 0.2.1 on PyPI: 2.0.1 only). An extension
+The package accepts `duckdb` 2.0.0 and 2.0.1. An extension
 loads only into the exact DuckDB version it was built for, and the community extension exists for
 2.0.1 only: with 2.0.0, [build it yourself](https://github.com/minhh-nguyen/duckroom/blob/main/docs/development.md)
 and set `DUCKROOM_EXTENSION` to the path of the built file.
+
+### Update the extension
+
+`pip install --upgrade duckroom` does not update the extension: DuckDB keeps the version you installed
+first. This updates it and prints its version:
+
+```sh
+python -c "import duckdb; duckdb.sql('UPDATE EXTENSIONS (duckroom)'); print(duckdb.sql(\"SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'duckroom'\"))"
+```
 
 The examples below read the Oxford-IIIT Pet dataset. To get the same files:
 

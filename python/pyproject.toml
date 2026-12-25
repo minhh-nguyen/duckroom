@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "duckroom"
-version = "0.2.1"
+version = "0.3.0"
 description = "Read photo metadata with SQL, and audit and select images in parquet datasets without decoding them"
 requires-python = ">=3.12"
 # A DuckDB extension loads only into the exact version it was built for: allow only the versions CI

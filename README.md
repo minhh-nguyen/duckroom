@@ -57,9 +57,16 @@ python -c "import duckdb; duckdb.sql('INSTALL duckroom FROM community')"
 
 More steps and fixes for common errors are in [python/README.md](python/README.md#install).
 
-The community release (0.1.0) has `read_exif` and `image_metadata` only, and reads JPEG and PNG
-files. For HEIC, `read_varint`, `read_parquet_image` and `parquet_image_locations`, build the
-extension yourself: see [development.md](docs/development.md).
+HEIC files, `read_varint`, `read_parquet_image` and `parquet_image_locations` need version 0.3.0 of
+the extension. DuckDB keeps the version you installed first, so check it and update an older one:
+
+```sql
+SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'duckroom';
+UPDATE EXTENSIONS (duckroom);  -- then restart DuckDB
+```
+
+To use code that is not released yet, build the extension yourself: see
+[development.md](docs/development.md).
 
 ## Example: from Parquet files to image files
 
@@ -129,9 +136,9 @@ https://github.com/user-attachments/assets/9449dcf7-5f73-48a1-b95f-6fd0337bde89
 | ------------------------------- | ------ | ------------------------------------------------------------------------------------------------ |
 | `read_exif(pattern)`            | table  | one row per file matching a path or glob: 27 columns of EXIF, XMP and C2PA data                  |
 | `image_metadata(blob)`          | scalar | the same columns for image bytes already in a `BLOB`, as one `STRUCT`                            |
-| `read_varint(blob, offset)`     | scalar | reads one unsigned varint (the Parquet page header encoding), or `NULL` if invalid (local build) |
-| `read_parquet_image(file, ...)` | scalar | one image from a Parquet file, read by the byte range that holds it (local build)                |
-| `parquet_image_locations(...)`  | table  | where each image lies in Parquet files: the arguments of `read_parquet_image` (local build)      |
+| `read_varint(blob, offset)`     | scalar | reads one unsigned varint (the Parquet page header encoding), or `NULL` if invalid (since 0.3.0) |
+| `read_parquet_image(file, ...)` | scalar | one image from a Parquet file, read by the byte range that holds it (since 0.3.0)                |
+| `parquet_image_locations(...)`  | table  | where each image lies in Parquet files: the arguments of `read_parquet_image` (since 0.3.0)      |
 
 ## Python package: image datasets in Parquet
 

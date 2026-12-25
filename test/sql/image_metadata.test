@@ -71,3 +71,10 @@ SELECT (SELECT count(*) >= 30 FROM from_blob), (SELECT count(*) FROM (FROM from_
        (SELECT count(*) FROM (FROM from_file EXCEPT FROM from_blob));
 ----
 true	0	0
+
+# White space that pads a text tag is dropped: "NUL Cam" with a tab, space, tab, CR and LF after it
+query I
+SELECT image_metadata(from_hex(replace(hex(content), '43616D006A756E6B', '43616D0920090D0A'))).device
+FROM read_blob('test/data/metadata/text_after_nul.jpg');
+----
+NUL Cam

@@ -29,13 +29,13 @@ static void ReadAsciiEntry(const uint8_t *tiff, idx_t size, idx_t entry, bool li
 	if (value_offset > size || length > size - value_offset) {
 		return;
 	}
-	// The text ends at its first 0 byte (what follows is leftover); some cameras also pad it with spaces
+	// The text ends at its first 0 byte (what follows is leftover); some cameras also pad it with spaces or tabs
 	const uint8_t *text = tiff + value_offset;
 	auto end = static_cast<const uint8_t *>(memchr(text, '\0', length));
 	if (end) {
 		length = static_cast<idx_t>(end - text);
 	}
-	while (length > 0 && text[length - 1] == ' ') {
+	while (length > 0 && StringUtil::CharacterIsSpace(static_cast<char>(text[length - 1]))) {
 		length--;
 	}
 	SetText(text, length, out);

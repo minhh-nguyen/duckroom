@@ -1,8 +1,13 @@
 # Reference
 
-duckroom registers five SQL functions. The community release (0.1.0, DuckDB v2.0.1;
-`INSTALL duckroom FROM community; LOAD duckroom;`) has `read_exif` and `image_metadata` only, and
-reads JPEG and PNG files. The other functions and HEIC need a [local build](development.md).
+duckroom registers five SQL functions. This page describes version 0.3.0. Version 0.1.0 has
+`read_exif` and `image_metadata` only, and reads JPEG and PNG files. To see the version you have, and
+to update it:
+
+```sql
+SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'duckroom';
+UPDATE EXTENSIONS (duckroom);  -- then restart DuckDB
+```
 
 | Function                    | Kind   | Input                         | Returns                                     |
 | --------------------------- | ------ | ----------------------------- | ------------------------------------------- |
@@ -22,7 +27,7 @@ reads JPEG and PNG files. The other functions and HEIC need a [local build](deve
 | ------------------- | ----------- | -------------------------------------------------------------------------------------------------------------- |
 | `filename`          | `VARCHAR`   | path of the file, as matched                                                                                   |
 | `size`              | `BIGINT`    | file size in bytes                                                                                             |
-| `format`            | `VARCHAR`   | `jpeg` or `png`, detected from the first bytes; `NULL` for any other file                                      |
+| `format`            | `VARCHAR`   | `jpeg`, `png` or `heic`, detected from the first bytes; `NULL` for any other file                              |
 | `width`, `height`   | `INTEGER`   | pixels, from JPEG `SOF`, PNG `IHDR` or the HEIC `ispe` of the primary image                                                    |
 | `orientation`       | `INTEGER`   | EXIF `Orientation`, 1 to 8 (1 as stored, 6 turn 90° clockwise, 8 counter-clockwise, 3 turn 180°)               |
 | `brand`             | `VARCHAR`   | camera maker, EXIF `Make`, e.g. `Apple`                                                                        |
@@ -52,7 +57,7 @@ A column is `NULL` when the file does not have the field or its value is outside
 - The format comes from the file's contents, not its name: a text file named `photo.jpg` gets
   `format = NULL`. A damaged file or one without metadata gives `NULL`, not an error.
 - A file that cannot be opened or read, for example without read permission, still gives its row:
-  `filename` is set and the other columns are `NULL`. This is not in the community release yet.
+  `filename` is set and the other columns are `NULL` (since 0.3.0).
 - A pattern that matches no file stops the query with `No files found that match the pattern`.
 - Files are read on several threads, so rows come out in no fixed order: add `ORDER BY` when the
   order matters.
@@ -113,8 +118,8 @@ Tips for your own photos:
 - `*` also matches hidden files such as `.DS_Store`: they get `format = NULL`, so add
   `WHERE format IS NOT NULL` to keep only images.
 - **iPhones save HEIC by default.** `*.jpg` misses those files; read `**/*` and filter on
-  `format IN ('jpeg', 'heic')`. HEIC is not in the community release yet; build it locally. For
-  example, the iPhone-style test photo:
+  `format IN ('jpeg', 'heic')`. HEIC needs version 0.3.0. For example, the
+  iPhone-style test photo:
 
   ```sql
   SELECT format, lens, taken_at, latitude, width, height
@@ -155,7 +160,7 @@ It returns `NULL` when `blob` or `offset` is `NULL`, `offset` is negative or at 
 `blob`, the bytes end before the varint does, or the value does not fit in 64 bits (more than 10
 bytes, or a 10th byte above `0x01`).
 
-`read_varint` is not in the community release yet: use a [local build](development.md).
+`read_varint` needs version 0.3.0.
 
 ## `parquet_image_locations`
 
@@ -217,7 +222,7 @@ other and name the same range share that work.
   range described is an error.
 - It cannot know that a file changed: if the numbers are old, an uncompressed range returns other
   bytes without an error.
-- It is not in the community release yet: use a [local build](development.md).
+- It needs version 0.3.0.
 
 A small example that makes its own file. The image `abcabcabc` is stored as a Snappy range of 6
 bytes after 4 bytes of other data:
@@ -294,6 +299,6 @@ import duckdb; duckdb.sql("SELECT device, count(*) FROM photos GROUP BY device")
   keeps a page as it is when compression does not shrink it (random bytes, such as JPEG data); the
   `codec` of the images in such a page is `UNCOMPRESSED`, even in a Snappy file. A Snappy page that cannot be split into 64 KiB fragments is read whole. It uses one thread and reads files one after another. A footer
   over 64 MB and an encrypted file are errors.
-- **Availability:** HEIC, `read_varint`, `read_parquet_image` and `parquet_image_locations` are not
-  in the community release yet; build the extension locally. The release also lacks the newer
-  handling of dates, of a GPS position at 0, 0, of text after a 0 byte and of unreadable files.
+- **Version 0.1.0:** it lacks HEIC, `read_varint`, `read_parquet_image` and `parquet_image_locations`,
+  and the newer handling of dates, of a GPS position at 0, 0, of text after a 0 byte or padded with
+  tabs, and of unreadable files.
