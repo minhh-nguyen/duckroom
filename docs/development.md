@@ -83,7 +83,7 @@ make tidy-check      # clang-tidy, slow, in a separate build/tidy tree
 ```
 
 CI pins DuckDB `v2.0.1` and extension-ci-tools `v2.0-cyanoptera`, and runs `format;tidy`. The unit
-tests also build with DuckDB `v2.0.0` on Linux (check out that tag in `duckdb/` to do it locally). New `.cpp`
+tests also build with DuckDB `v2.0.0` (check out that tag in `duckdb/` to do it locally). New `.cpp`
 files must be listed in `EXTENSION_SOURCES` in `CMakeLists.txt`. Parsers and varint helpers work on a
 byte buffer only and must never read outside it: check every offset against the size.
 

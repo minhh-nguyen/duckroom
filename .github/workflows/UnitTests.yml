@@ -26,9 +26,15 @@ jobs:
           - os: windows-latest
             label: Windows
             duckdb: v2.0.1
-          # The oldest DuckDB the extension builds with. One platform is enough to catch API differences.
+          # The oldest DuckDB the extension builds with
           - os: ubuntu-latest
             label: Linux, DuckDB 2.0.0
+            duckdb: v2.0.0
+          - os: macos-latest
+            label: macOS, DuckDB 2.0.0
+            duckdb: v2.0.0
+          - os: windows-latest
+            label: Windows, DuckDB 2.0.0
             duckdb: v2.0.0
     env:
       GEN: ninja
