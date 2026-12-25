@@ -121,7 +121,7 @@ WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 These labels are what a file declares about itself. duckroom does not detect AI images; see
 [provenance.md](docs/provenance.md).
 
-https://github.com/user-attachments/assets/ce278565-4e30-43aa-9d79-b326e70588d9
+https://github.com/user-attachments/assets/9449dcf7-5f73-48a1-b95f-6fd0337bde89
 
 ## Functions
 
