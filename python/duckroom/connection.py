@@ -24,7 +24,9 @@ def connect() -> duckdb.DuckDBPyConnection:
     except duckdb.Error as error:
         con.close()
         raise RuntimeError(
-            "The duckroom extension is not installed. Run this once in DuckDB: "
-            + f"INSTALL duckroom FROM community; or set {EXTENSION_VARIABLE} to a local build."
+            f"The duckroom extension is not installed for DuckDB {duckdb.__version__}. "
+            + "Run this once in DuckDB: INSTALL duckroom FROM community. "
+            + "If there is no community build for this DuckDB version, use the newest DuckDB "
+            + f"this package allows, or set {EXTENSION_VARIABLE} to a local build."
         ) from error
     return con

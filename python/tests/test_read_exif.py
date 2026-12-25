@@ -172,3 +172,16 @@ def test_a_file_without_read_permission_does_not_fail_the_query(
     ]
     assert rows[1]["size"] is None
     assert rows[1]["has_c2pa"] is None
+
+
+def test_a_missing_extension_says_how_to_get_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DUCKROOM_EXTENSION", raising=False)
+    _ = (tmp_path / "a.jpg").write_bytes(PHOTO)
+    # DuckDB looks for installed extensions in the home folder.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    with pytest.raises(RuntimeError, match="INSTALL duckroom FROM community") as error:
+        _ = duckroom.read_exif(tmp_path / "a.jpg")
+    assert f"for DuckDB {duckdb.__version__}" in str(error.value)
