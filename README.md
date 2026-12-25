@@ -21,7 +21,7 @@ duckroom is a DuckDB extension, with a companion Python package. It reads camera
 settings, time and place, size, title and keywords, the program that wrote the file, and whether the
 file says it was made with AI or carries Content Credentials (C2PA).
 
-![duckroom in the DuckDB shell on the test images: read_exif lists files with format and size; camera, lens and capture time; AI source labels and C2PA; image_metadata on images stored in a Parquet file; read_varint reading the size of a Parquet page from its header](docs/demo.gif)
+![From Parquet files to image files with duckroom: index() indexes the Oxford-IIIT Pet dataset, filter() and where() query it for Basset Hounds, sample() and fetch() read four of them, and the four photos are saved and shown](docs/demo-python.gif)
 
 > [!NOTE]
 > Early, work-in-progress project. It reads JPEG, PNG and HEIC files and the fields in the
@@ -30,6 +30,7 @@ file says it was made with AI or carries Content Credentials (C2PA).
 ## Contents
 
 - [Install](#install)
+- [Example](#example-from-parquet-files-to-image-files)
 - [Quick start](#quick-start)
 - [Functions](#functions)
 - [Python package](#python-package-image-datasets-in-parquet)
@@ -60,6 +61,53 @@ The community release (0.1.0) has `read_exif` and `image_metadata` only, and rea
 files. For HEIC, `read_varint`, `read_parquet_image` and `parquet_image_locations`, build the
 extension yourself: see [development.md](docs/development.md).
 
+## Example: from Parquet files to image files
+
+A dataset from the Hugging Face Hub keeps its images inside Parquet files. Suppose you want to look
+at a few Basset Hound photos of [Oxford-IIIT Pet](https://huggingface.co/datasets/timm/oxford-iiit-pet),
+without unpacking the dataset. Get the files once:
+
+```sh
+pip install duckroom huggingface_hub
+python -c "import duckdb; duckdb.sql('INSTALL duckroom FROM community')"
+hf download timm/oxford-iiit-pet --repo-type dataset --local-dir pet
+```
+
+**1. Index.** One scan builds a table in memory with one row per image: its class, size, `md5` and
+where its bytes lie. No image is copied.
+
+```python
+import duckroom
+
+images = duckroom.index("pet/data")
+print(images)    # Selection(7349 images)
+```
+
+**2. Query.** `filter()` takes plain values and `where()` takes a SQL condition. Both read only the
+index.
+
+```python
+hounds = images.filter(label="basset_hound", min_width=400)
+hounds = hounds.where("width > height")
+print(hounds)    # Selection(141 images)
+```
+
+**3. Get the images out.** `fetch()` returns the bytes of the images you choose, read from the
+original files. The bytes are the stored JPEG or PNG, so saving them gives a normal image file.
+
+```python
+from pathlib import Path
+
+picked = hounds.sample(4, seed=0)    # the same four for the same seed
+for id, data in zip(picked.ids, picked.fetch([0, 1, 2, 3])):
+    Path(f"hound-{id}.jpg").write_bytes(data)
+# hound-678.jpg  hound-3854.jpg  hound-5391.jpg  hound-5851.jpg
+```
+
+The GIF above runs these steps; [docs/demo_python.py](docs/demo_python.py) records it. The photos in
+it are from Oxford-IIIT Pet (Parkhi et al.),
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), cropped to thumbnails.
+
 ## Quick start
 
 ```sql
@@ -72,6 +120,8 @@ WHERE source_type ILIKE '%trainedAlgorithmicMedia';
 
 These labels are what a file declares about itself. duckroom does not detect AI images; see
 [provenance.md](docs/provenance.md).
+
+![duckroom in the DuckDB shell on the test images: read_exif lists files with format and size; camera, lens and capture time; AI source labels and C2PA; image_metadata on images stored in a Parquet file; read_varint reading the size of a Parquet page from its header](docs/demo.gif)
 
 ## Functions
 
@@ -89,24 +139,18 @@ The folder [`python/`](python/README.md) holds a Python package for image datase
 Parquet, such as those on the Hugging Face Hub. `index()` scans the files once and keeps an in-memory
 index that says what each image is and where it lies. With it you can filter, remove exact duplicates
 and read single images from the original files, without a second copy of the dataset. The index is
-cached for the process and built again when a file changes in size or modification time:
+cached for the process and built again when a file changes in size or modification time.
+
+The [example above](#example-from-parquet-files-to-image-files) shows the main path. A selection
+also drops exact duplicates and feeds a PyTorch `DataLoader`:
 
 ```python
-import duckroom
-
-images = duckroom.index("pet/data")         # one scan, kept in memory
-train = images.filter(min_width=256, min_height=256).drop_duplicates()
-dogs = images.filter(label="basset_hound")  # a class name or its number
-wide = images.where("width > 2 * height")   # SQL on the index columns
-chosen = train.sample(100, seed=0)          # the same images for the same seed
-batch = chosen.fetch([0, 5, 9])             # bytes of several images, read from the original files
-photos = duckroom.dataset(train)            # (PIL image, label) pairs for a PyTorch DataLoader
+train = images.filter(split="train", min_width=256, min_height=256).drop_duplicates()
+photos = duckroom.dataset(train)    # (PIL image, label) pairs
 ```
 
 The benchmark in [`python/benchmark/`](python/benchmark/README.md) compares the in-memory index with
 querying the original Parquet files directly with DuckDB.
-
-![duckroom in Python on the Oxford-IIIT Pet dataset: index() builds the index, filter() chooses the images by size, class name or a SQL condition, drop_duplicates() removes exact copies, sample() picks random images, fetch() reads several images at once, and dataset() gives a PIL image with its label](docs/demo-python.gif)
 
 `duckroom.read_exif()` reads the metadata of any folder of photos:
 `duckroom.read_exif("~/Pictures/**/*")` returns a `pyarrow.Table` with one row per file, the same
