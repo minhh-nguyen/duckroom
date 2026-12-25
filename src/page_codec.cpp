@@ -7,7 +7,7 @@
 
 #include "brotli/decode.h"
 #include "lz4.hpp"
-#include "miniz_wrapper.hpp"
+#include "miniz.hpp"
 #include "snappy.h"
 #include "zstd.h"
 
@@ -76,6 +76,26 @@ public:
 	}
 };
 
+// Inflates the deflate stream of one GZIP member into raw. Sets how many bytes it read and wrote, and
+// returns false when the stream is damaged, ends early or does not fit.
+bool InflateMember(const uint8_t *data, size_t size, uint8_t *raw, size_t raw_size, size_t &read, size_t &written) {
+	duckdb_miniz::mz_stream stream;
+	memset(&stream, 0, sizeof(stream));
+	if (duckdb_miniz::mz_inflateInit2(&stream, -MZ_DEFAULT_WINDOW_BITS) != duckdb_miniz::MZ_OK) {
+		return false;
+	}
+	stream.next_in = data;
+	stream.avail_in = static_cast<unsigned int>(size);
+	stream.next_out = raw;
+	stream.avail_out = static_cast<unsigned int>(raw_size);
+	auto status = duckdb_miniz::mz_inflate(&stream, duckdb_miniz::MZ_FINISH);
+	read = stream.total_in;
+	written = stream.total_out;
+	duckdb_miniz::mz_inflateEnd(&stream);
+	return status == duckdb_miniz::MZ_STREAM_END;
+}
+
+// Not MiniZStream of DuckDB: before 2.0.1 it does not say how many bytes it wrote.
 class Gzip : public PageCodec {
 public:
 	Gzip() : PageCodec("GZIP", 2) {
@@ -84,13 +104,29 @@ public:
 		if (!FitsInt(size) || !FitsInt(raw_size)) {
 			return false;
 		}
-		try {
-			MiniZStream stream;
-			return stream.Decompress(reinterpret_cast<const char *>(data), size, reinterpret_cast<char *>(raw),
-			                         raw_size) == 0;
-		} catch (const std::runtime_error &) {
-			return false; // how MiniZStream reports damaged data
+		// A page is one or more members: a 10 byte header, a deflate stream and an 8 byte footer
+		constexpr size_t HEADER_SIZE = 10;
+		constexpr size_t FOOTER_SIZE = 8;
+		// Flags that put more fields after the header, which this does not skip
+		constexpr uint8_t UNSUPPORTED_FLAGS = 0x3F;
+		while (size > 0) {
+			if (size < HEADER_SIZE || data[0] != 0x1F || data[1] != 0x8B || data[2] != 0x08 ||
+			    (data[3] & UNSUPPORTED_FLAGS)) {
+				return false;
+			}
+			data += HEADER_SIZE;
+			size -= HEADER_SIZE;
+			size_t read = 0;
+			size_t written = 0;
+			if (!InflateMember(data, size, raw, raw_size, read, written) || size - read < FOOTER_SIZE) {
+				return false;
+			}
+			data += read + FOOTER_SIZE;
+			size -= read + FOOTER_SIZE;
+			raw += written;
+			raw_size -= written;
 		}
+		return raw_size == 0;
 	}
 	// The limit of the deflate format
 	size_t MaxRatio() const override {
