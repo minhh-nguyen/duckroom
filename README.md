@@ -21,7 +21,7 @@ duckroom is a DuckDB extension, with a companion Python package. It reads camera
 settings, time and place, size, title and keywords, the program that wrote the file, and whether the
 file says it was made with AI or carries Content Credentials (C2PA).
 
-[![Watch the video: index() indexes the Oxford-IIIT Pet dataset, filter() and where() query it for Basset Hounds, sample() and fetch() read four of them, and the four photos are saved and shown](docs/demo-python.png)](docs/demo-python.mp4)
+https://github.com/user-attachments/assets/1c632fd7-5c63-4f15-b379-51b73b9bb332
 
 > [!NOTE]
 > Early, work-in-progress project. It reads JPEG, PNG and HEIC files and the fields in the
