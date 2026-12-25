@@ -13,6 +13,13 @@ images with SQL or plain Python, and read them without decoding the others.
 > This page describes the code on `main`. The released package (0.2.1) with the community extension
 > (0.1.0) differs: HEIC files get `format = NULL`, and the index has no `codec` column.
 
+![From Parquet files to image files: index(), filter(), where(), sample(), fetch()](https://raw.githubusercontent.com/minhh-nguyen/duckroom/main/docs/demo-python.gif)
+
+The same steps, explained one by one, are in the
+[example](https://github.com/minhh-nguyen/duckroom#example-from-parquet-files-to-image-files). The
+photos are from Oxford-IIIT Pet,
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
 ## Install
 
 You need Python 3.12 or newer. In a virtual environment:
