@@ -1,7 +1,7 @@
 # Records docs/demo.mp4. Run from the repository root, after `make`:
 #   vhs docs/demo.tape
-# Uses the local build of the extension (build/release), because read_varint is not in the
-# community build yet. Needs the DuckDB shell that `make` builds. Writes /tmp/duckroom-demo.parquet.
+# Uses the community build of the extension, so it shows what `INSTALL` gives a user. Needs the
+# DuckDB v2.0.1 shell as `duckdb` on PATH. Writes /tmp/duckroom-demo.parquet.
 Output docs/demo.mp4
 
 Set Shell "bash"
@@ -18,12 +18,15 @@ Type "unset AI_AGENT; export PS1='$ '; rm -f /tmp/duckroom-demo.parquet; clear"
 Enter
 Show
 
-Type "./build/release/duckdb -unsigned"
+Type "duckdb"
 Enter
 Sleep 500ms
-Type "LOAD 'build/release/extension/duckroom/duckroom.duckdb_extension';"
+Type "INSTALL duckroom FROM community;"
 Enter
-Sleep 500ms
+Sleep 2s
+Type "LOAD duckroom;"
+Enter
+Sleep 1s
 
 # Ctrl+L clears the DuckDB shell screen between scenes
 Ctrl+L
@@ -66,19 +69,3 @@ Enter
 Type "FROM read_parquet('/tmp/duckroom-demo.parquet') GROUP BY 1 ORDER BY 2 DESC, 1;"
 Enter
 Sleep 4s
-
-Ctrl+L
-Type "-- 5. read_varint: Parquet page headers store sizes as varints (zigzag, so >> 1)"
-Enter
-Type "SELECT read_varint(content, 7) >> 1 AS page_bytes, read_varint(content, 10) >> 1 AS compressed_bytes"
-Enter
-Type "FROM read_blob('/tmp/duckroom-demo.parquet');"
-Enter
-Sleep 2500ms
-Type "-- The column chunk is that page plus its 18-byte header: 102 + 18 = 120, 61 + 18 = 79"
-Enter
-Type "SELECT total_uncompressed_size, total_compressed_size FROM parquet_metadata('/tmp/duckroom-demo.parquet')"
-Enter
-Type "WHERE path_in_schema = 'filename';"
-Enter
-Sleep 5s
