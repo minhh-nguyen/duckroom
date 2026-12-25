@@ -7,7 +7,7 @@
 > index was a parquet file. See [python/README.md](../python/README.md) and
 > [python/benchmark/](../python/benchmark/README.md) for the current API and comparison.
 
-Decided on 2026-12-15. This replaces "`optimize()` first" in `IDEA.md`. `optimize()` was removed on 2026-12-15 (see below).
+Decided on 2026-12-15. This replaces the earlier "`optimize()` first" plan. `optimize()` was removed on 2026-12-15 (see below).
 
 ## Goal
 

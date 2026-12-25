@@ -1,13 +1,13 @@
-"""Record docs/demo-python.gif: run the README example and draw what it prints.
+"""Record docs/demo-python.mp4: run the README example and draw what it prints.
 
-Run from the repository root, after `make`, with the Oxford-IIIT Pet parquet files in
+Run from the repository root, after `make`, with ffmpeg installed and the Oxford-IIIT Pet parquet files in
 python/data/timm_oxford-iiit-pet (not in the repository):
 
     PYTHONPATH=python \
     DUCKROOM_EXTENSION=build/release/extension/duckroom/duckroom.duckdb_extension \
     python/.venv/bin/python docs/demo_python.py
 
-The commands really run, so the GIF cannot show output the package does not give. It is drawn
+The commands really run, so the video cannot show output the package does not give. It is drawn
 with Pillow and not recorded from a terminal, because a terminal cannot show the images.
 """
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -91,7 +92,7 @@ def draw(lines: list[tuple[str, str]], pictures: list[Path]) -> Image.Image:
 
 
 def main() -> None:
-    """Run the steps in an empty folder that holds pet/data, then write the GIF."""
+    """Run the steps in an empty folder that holds pet/data, then write the video and its poster."""
     lines: list[tuple[str, str]] = []
     frames: list[Image.Image] = []
     durations: list[int] = []
@@ -122,14 +123,37 @@ def main() -> None:
         show(6000, saved)
         os.chdir(ROOT)
 
-    frames[0].save(
-        ROOT / "docs/demo-python.gif",
-        save_all=True,
-        append_images=frames[1:],
-        duration=durations,
-        loop=0,
-        optimize=True,
-    )
+    write_video(frames, durations, ROOT / "docs/demo-python.mp4")
+    write_poster(frames[-1], ROOT / "docs/demo-python.png")
+
+
+def write_video(frames: list[Image.Image], durations: list[int], out: Path) -> None:
+    """Encode the frames with ffmpeg, each shown for its number of milliseconds."""
+    with tempfile.TemporaryDirectory() as folder:
+        entries: list[str] = []
+        for number, (frame, milliseconds) in enumerate(
+            zip(frames, durations, strict=True)
+        ):
+            frame.save(Path(folder) / f"{number}.png")
+            entries.append(f"file '{number}.png'\nduration {milliseconds / 1000}\n")
+        # ffmpeg ignores the last duration unless the last file is listed again.
+        entries.append(f"file '{len(frames) - 1}.png'\n")
+        listing = Path(folder) / "frames.txt"
+        _ = listing.write_text("".join(entries))
+        command = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat"]
+        command += ["-i", str(listing), "-vf", "fps=10", "-c:v", "libx264"]
+        command += ["-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)]
+        _ = subprocess.run(command, check=True)
+
+
+def write_poster(last: Image.Image, out: Path) -> None:
+    """Save the last frame with a play button: the picture that links to the video."""
+    poster = last.copy()
+    pen = ImageDraw.Draw(poster)
+    x, y = WIDTH - 180, HEIGHT // 3
+    pen.ellipse((x - 70, y - 70, x + 70, y + 70), fill=TEXT)
+    pen.polygon([(x - 22, y - 36), (x - 22, y + 36), (x + 40, y)], fill=BACKGROUND)
+    poster.save(out, optimize=True)
 
 
 if __name__ == "__main__":
