@@ -7,9 +7,9 @@ name = "duckroom"
 version = "0.2.1"
 description = "Read photo metadata with SQL, and audit and select images in parquet datasets without decoding them"
 requires-python = ">=3.12"
-# A DuckDB extension loads only into the exact version it was built for: keep this pin in sync with
-# the duckdb submodule.
-dependencies = ["duckdb==2.0.1", "pyarrow>=16", "pillow>=11.3"]
+# A DuckDB extension loads only into the exact version it was built for: allow only the versions CI
+# builds and tests (the duckdb submodule and the matrix in .github/workflows/UnitTests.yml).
+dependencies = ["duckdb>=2.0.0,<=2.0.1", "pyarrow>=16", "pillow>=11.3"]
 readme = "README.md"
 authors = [{ name = "Minh Nguyen" }]
 keywords = ["exif", "image", "metadata", "duckdb", "parquet", "dataset", "c2pa", "xmp"]

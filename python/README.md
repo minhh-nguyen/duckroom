@@ -54,8 +54,10 @@ Using [uv](https://docs.astral.sh/uv/)? A `uv venv` has no `pip`, so use `uv pip
 | `No matching distribution found` | Python older than 3.12 | Check `python --version` |
 | `The duckroom extension is not installed` | The extension step was skipped | Run the `INSTALL` command above |
 
-The package pins `duckdb==2.0.1`: an extension loads only into the exact DuckDB version it was built
-for, and `pip` installs that version for you.
+The package accepts `duckdb` 2.0.0 and 2.0.1 (the release 0.2.1 on PyPI: 2.0.1 only). An extension
+loads only into the exact DuckDB version it was built for, and the community extension exists for
+2.0.1 only: with 2.0.0, [build it yourself](https://github.com/minhh-nguyen/duckroom/blob/main/docs/development.md)
+and set `DUCKROOM_EXTENSION` to the path of the built file.
 
 The examples below read the Oxford-IIIT Pet dataset. To get the same files:
 

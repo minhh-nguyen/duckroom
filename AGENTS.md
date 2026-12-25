@@ -32,6 +32,7 @@ README.md is the entry page; `docs/reference.md` lists the columns and the limit
 - Format: `make format-check` / `make format-fix` (clang-format over `src test`).
 - Tidy: `make tidy-check` (slow; configures a separate `build/tidy` tree).
 - CI pins DuckDB `v2.0.1` and extension-ci-tools `v2.0-cyanoptera`, and runs `format;tidy`.
+  `UnitTests.yml` also builds and tests with DuckDB `v2.0.0`, so do not use an API that is only in 2.0.1.
 
 ## Conventions
 
