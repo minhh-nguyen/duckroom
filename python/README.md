@@ -1,5 +1,11 @@
 # duckroom for Python
 
+[PyPI](https://pypi.org/project/duckroom/) ·
+[DuckDB extension](https://duckdb.org/community_extensions/extensions/duckroom) ·
+[GitHub](https://github.com/minhh-nguyen/duckroom) ·
+[Reference](https://github.com/minhh-nguyen/duckroom/blob/main/docs/reference.md) ·
+[Issues](https://github.com/minhh-nguyen/duckroom/issues)
+
 Read photo metadata with `read_exif()`. Report what is in a local parquet image dataset, choose
 images with SQL or plain Python, and read them without decoding the others.
 
