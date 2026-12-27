@@ -9,13 +9,13 @@ SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'duckro
 UPDATE EXTENSIONS (duckroom);  -- then restart DuckDB
 ```
 
-| Function                    | Kind   | Input                         | Returns                                     |
-| --------------------------- | ------ | ----------------------------- | ------------------------------------------- |
-| `read_exif(pattern)`        | table  | a path or glob                | one row per file, the metadata columns      |
-| `image_metadata(blob)`      | scalar | image bytes in a `BLOB`       | the same columns as one `STRUCT`            |
-| `read_varint(blob, offset)` | scalar | a `BLOB` and a 0-based offset | one unsigned varint as `UBIGINT`, or `NULL` |
-| `read_parquet_image(...)`   | scalar | file, codec and byte range    | the image bytes as a `BLOB`, see below      |
-| `parquet_image_locations(pattern, column)` | table | a path or glob and a column | one row per image: where it lies, see below |
+| Function                                   | Kind   | Input                         | Returns                                     |
+| ------------------------------------------ | ------ | ----------------------------- | ------------------------------------------- |
+| `read_exif(pattern)`                       | table  | a path or glob                | one row per file, the metadata columns      |
+| `image_metadata(blob)`                     | scalar | image bytes in a `BLOB`       | the same columns as one `STRUCT`            |
+| `read_varint(blob, offset)`                | scalar | a `BLOB` and a 0-based offset | one unsigned varint as `UBIGINT`, or `NULL` |
+| `read_parquet_image(...)`                  | scalar | file, codec and byte range    | the image bytes as a `BLOB`, see below      |
+| `parquet_image_locations(pattern, column)` | table  | a path or glob and a column   | one row per image: where it lies, see below |
 
 `duckdb_functions()` lists a description and an example for each.
 
@@ -23,34 +23,34 @@ UPDATE EXTENSIONS (duckroom);  -- then restart DuckDB
 
 `read_exif(pattern)` takes a file path or a glob (`*`, `**`, `~`) and returns one row per file.
 
-| Column              | Type        | Meaning                                                                                                        |
-| ------------------- | ----------- | -------------------------------------------------------------------------------------------------------------- |
-| `filename`          | `VARCHAR`   | path of the file, as matched                                                                                   |
-| `size`              | `BIGINT`    | file size in bytes                                                                                             |
-| `format`            | `VARCHAR`   | `jpeg`, `png` or `heic`, detected from the first bytes; `NULL` for any other file                              |
-| `width`, `height`   | `INTEGER`   | pixels, from JPEG `SOF`, PNG `IHDR` or the HEIC `ispe` of the primary image                                                    |
-| `orientation`       | `INTEGER`   | EXIF `Orientation`, 1 to 8 (1 as stored, 6 turn 90° clockwise, 8 counter-clockwise, 3 turn 180°)               |
-| `brand`             | `VARCHAR`   | camera maker, EXIF `Make`, e.g. `Apple`                                                                        |
-| `device`            | `VARCHAR`   | camera model, EXIF `Model`, e.g. `iPhone 11`                                                                   |
-| `lens`              | `VARCHAR`   | EXIF `LensModel`                                                                                               |
-| `software`          | `VARCHAR`   | the program that wrote the file, EXIF `Software`                                                               |
-| `taken_at`          | `TIMESTAMP` | first valid of `DateTimeOriginal`, `DateTimeDigitized`, `DateTime`; camera local time                          |
-| `taken_at_utc`      | `TIMESTAMP` | `taken_at` in UTC, from the offset tag (EXIF 2.31); `NULL` without a valid offset                              |
-| `latitude`          | `DOUBLE`    | EXIF GPS, decimal degrees (north and east positive); `NULL` without a valid position, or at 0, 0               |
-| `longitude`         | `DOUBLE`    | the same                                                                                                       |
-| `altitude`          | `DOUBLE`    | meters, below sea level negative                                                                               |
-| `iso`               | `INTEGER`   | ISO sensitivity                                                                                                |
-| `f_number`          | `DOUBLE`    | aperture, e.g. `1.8` for f/1.8                                                                                 |
-| `exposure_time`     | `DOUBLE`    | seconds, e.g. `0.004` for 1/250 s                                                                              |
-| `focal_length`      | `DOUBLE`    | millimeters                                                                                                    |
-| `focal_length_35mm` | `INTEGER`   | the 35 mm film equivalent                                                                                      |
-| `flash`             | `BOOLEAN`   | whether the flash fired                                                                                        |
-| `title`             | `VARCHAR`   | XMP `dc:title`, default language                                                                               |
-| `author`            | `VARCHAR`   | first XMP `dc:creator`                                                                                         |
-| `keywords`          | `VARCHAR[]` | XMP `dc:subject`, e.g. `[lake, sunset]`                                                                        |
+| Column              | Type        | Meaning                                                                                                              |
+| ------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------- |
+| `filename`          | `VARCHAR`   | path of the file, as matched                                                                                         |
+| `size`              | `BIGINT`    | file size in bytes                                                                                                   |
+| `format`            | `VARCHAR`   | `jpeg`, `png` or `heic`, detected from the first bytes; `NULL` for any other file                                    |
+| `width`, `height`   | `INTEGER`   | pixels, from JPEG `SOF`, PNG `IHDR` or the HEIC `ispe` of the primary image                                          |
+| `orientation`       | `INTEGER`   | EXIF `Orientation`, 1 to 8 (1 as stored, 6 turn 90° clockwise, 8 counter-clockwise, 3 turn 180°)                     |
+| `brand`             | `VARCHAR`   | camera maker, EXIF `Make`, e.g. `Apple`                                                                              |
+| `device`            | `VARCHAR`   | camera model, EXIF `Model`, e.g. `iPhone 11`                                                                         |
+| `lens`              | `VARCHAR`   | EXIF `LensModel`                                                                                                     |
+| `software`          | `VARCHAR`   | the program that wrote the file, EXIF `Software`                                                                     |
+| `taken_at`          | `TIMESTAMP` | first valid of `DateTimeOriginal`, `DateTimeDigitized`, `DateTime`; camera local time                                |
+| `taken_at_utc`      | `TIMESTAMP` | `taken_at` in UTC, from the offset tag (EXIF 2.31); `NULL` without a valid offset                                    |
+| `latitude`          | `DOUBLE`    | EXIF GPS, decimal degrees (north and east positive); `NULL` without a valid position, or at 0, 0                     |
+| `longitude`         | `DOUBLE`    | the same                                                                                                             |
+| `altitude`          | `DOUBLE`    | meters, below sea level negative                                                                                     |
+| `iso`               | `INTEGER`   | ISO sensitivity                                                                                                      |
+| `f_number`          | `DOUBLE`    | aperture, e.g. `1.8` for f/1.8                                                                                       |
+| `exposure_time`     | `DOUBLE`    | seconds, e.g. `0.004` for 1/250 s                                                                                    |
+| `focal_length`      | `DOUBLE`    | millimeters                                                                                                          |
+| `focal_length_35mm` | `INTEGER`   | the 35 mm film equivalent                                                                                            |
+| `flash`             | `BOOLEAN`   | whether the flash fired                                                                                              |
+| `title`             | `VARCHAR`   | XMP `dc:title`, default language                                                                                     |
+| `author`            | `VARCHAR`   | first XMP `dc:creator`                                                                                               |
+| `keywords`          | `VARCHAR[]` | XMP `dc:subject`, e.g. `[lake, sunset]`                                                                              |
 | `has_c2pa`          | `BOOLEAN`   | the file carries a C2PA manifest (not verified); `false` for a JPEG, PNG or HEIC without one; `NULL` for other files |
-| `source_type`       | `VARCHAR`   | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`               |
-| `generator`         | `VARCHAR`   | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`                               |
+| `source_type`       | `VARCHAR`   | the IPTC digital source type the file declares, e.g. `digitalCapture`, `trainedAlgorithmicMedia`                     |
+| `generator`         | `VARCHAR`   | the tool that wrote the C2PA manifest, e.g. `Google C2PA Core Generator Library`                                     |
 
 A column is `NULL` when the file does not have the field or its value is outside the standard (for example an `orientation` not in 1 to 8).
 
@@ -125,8 +125,53 @@ Tips for your own photos:
   SELECT format, lens, taken_at, latitude, width, height
   FROM read_exif('test/data/metadata/heic_camera.heic');
   ```
+
 - macOS may block the terminal from reading some folders, such as the Photos library. Allow your
   terminal app under _System Settings → Privacy & Security_.
+
+## Files on S3 and Google Cloud Storage
+
+`read_exif`, `parquet_image_locations` and `read_parquet_image` open files through DuckDB, so with
+DuckDB's `httpfs` extension they also read `s3://` and `gs://` paths. Load it and create a secret
+with your keys:
+
+```sql
+INSTALL httpfs;
+LOAD httpfs;
+
+CREATE SECRET photos_s3 (TYPE s3, KEY_ID 'my-key-id', SECRET 'my-secret', REGION 'eu-central-1');
+
+SELECT filename, device, taken_at
+FROM read_exif('s3://my-bucket/photos/**/*')
+WHERE format IS NOT NULL;
+```
+
+Google Cloud Storage is read through its S3-compatible API, with
+[HMAC keys](https://cloud.google.com/storage/docs/authentication/hmackeys):
+
+```sql
+CREATE SECRET photos_gcs (TYPE gcs, KEY_ID 'my-hmac-id', SECRET 'my-hmac-secret');
+
+SELECT filename, width, height FROM read_exif('gs://my-bucket/photos/*');
+```
+
+Images inside a remote Parquet file are read the same way, here the first image of a `content` column:
+
+```sql
+CREATE TABLE places AS
+SELECT * FROM parquet_image_locations('s3://my-bucket/data.parquet', 'content');
+
+SELECT read_parquet_image(filename, codec, read_offset, read_length, raw_length, skip, size) AS content
+FROM (SELECT * FROM places ORDER BY read_offset, skip LIMIT 1);
+```
+
+- `read_exif` downloads the parts of a file that hold metadata, not the whole image. `count(*)`
+  only lists the files.
+- Every file costs at least one request, so for a large folder keep the result in a table instead of
+  querying the bucket again.
+- In Python, `duckroom.read_exif()` accepts these paths, but it opens its own connection: it does not
+  see a temporary secret of your connection. Create the secret once with `CREATE PERSISTENT SECRET`.
+  `index()` and `dataset()` read local files only.
 
 ## `image_metadata`
 
@@ -169,16 +214,16 @@ parquet files matching a path or glob. `column` is the path in the parquet schem
 plain `BLOB` column, `image.bytes` for the image struct of Hugging Face datasets. It reads the footer
 and the pages of that column once; keep the result in a table to read images again later.
 
-| Column        | Type      | Meaning                                                       |
-| ------------- | --------- | ------------------------------------------------------------- |
-| `filename`    | `VARCHAR` | the parquet file                                              |
-| `codec`       | `VARCHAR` | the compression of the page, such as `SNAPPY` or `ZSTD`       |
-| `md5`         | `VARCHAR` | md5 of the image bytes, as `md5(column)` gives it             |
-| `read_offset` | `BIGINT`  | where to start reading the file                               |
-| `read_length` | `BIGINT`  | how many bytes to read                                        |
-| `raw_length`  | `BIGINT`  | how many bytes they give after decompression                  |
-| `skip`        | `BIGINT`  | where the image starts in those bytes                         |
-| `size`        | `BIGINT`  | length of the image                                           |
+| Column        | Type      | Meaning                                                 |
+| ------------- | --------- | ------------------------------------------------------- |
+| `filename`    | `VARCHAR` | the parquet file                                        |
+| `codec`       | `VARCHAR` | the compression of the page, such as `SNAPPY` or `ZSTD` |
+| `md5`         | `VARCHAR` | md5 of the image bytes, as `md5(column)` gives it       |
+| `read_offset` | `BIGINT`  | where to start reading the file                         |
+| `read_length` | `BIGINT`  | how many bytes to read                                  |
+| `raw_length`  | `BIGINT`  | how many bytes they give after decompression            |
+| `skip`        | `BIGINT`  | where the image starts in those bytes                   |
+| `size`        | `BIGINT`  | length of the image                                     |
 
 Join on `md5` to pick images by the other columns of the file, then read only those:
 
